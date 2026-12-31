@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { Backend } from "backend.slint";
 import { Icon, Btn, IconBtn, TextField, Dropdown, Badge, Sep, Spinner, EmptyState, ProgressBar } from "widgets.slint";
 import { DataGrid, ResultGrid } from "grid.slint";
+import { ValueFilterModal } from "value_filter_dialog.slint";
 import { ConfirmDialog, ConnectionDialog, ExportDialog, DetailDialog, SettingsDialog, AboutDialog, HistoryDialog, ColumnsDialog, CopyAsDialog, PasteDialog, SavedFiltersDialog } from "dialogs.slint";
 import { TreeRowUi, TabUi, MetricUi } from "types.slint";
 
@@ -889,5 +890,6 @@ export component AppWindow inherits Window {
     if Backend.hist-open: HistoryDialog { width: root.width; height: root.height; }
     if Backend.settings-open: SettingsDialog { width: root.width; height: root.height; }
     if Backend.about-open: AboutDialog { width: root.width; height: root.height; }
+    if Backend.vf-open: ValueFilterModal { width: root.width; height: root.height; }
     if Backend.dlg-confirm-open: ConfirmDialog { width: root.width; height: root.height; }
 }

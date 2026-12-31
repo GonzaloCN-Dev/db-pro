@@ -1,4 +1,4 @@
-import { ColumnUi, RowUi, TreeRowUi, TabUi, MetricUi, HistoryUi, ColumnCfgUi, SavedFilterUi, CompletionUi } from "types.slint";
+import { ColumnUi, RowUi, TreeRowUi, TabUi, MetricUi, HistoryUi, ColumnCfgUi, SavedFilterUi, CompletionUi, ValueItemUi } from "types.slint";
 
 // Everything the UI shows or asks for goes through this global; src/app.cpp implements it.
 export global Backend {
@@ -74,6 +74,23 @@ export global Backend {
     callback ac-move(int);
     callback ac-pick(int);
     callback ac-close();
+    in property <bool> vf-open: false;
+    in property <string> vf-title: "";
+    in-out property <string> vf-search: "";
+    in property <bool> vf-loading: false;
+    in property <int> vf-selected-count: 0;
+    in property <bool> vf-can-apply: false;
+    in property <bool> vf-truncated: false;
+    in property <string> vf-error: "";
+    in property <int> vf-col: -1;
+    in property <[ValueItemUi]> vf-rows;
+    callback vf-open-clicked(int);
+    callback vf-search-changed(string);
+    callback vf-toggle(int);
+    callback vf-select-all(bool);
+    callback vf-apply();
+    callback vf-clear-column();
+    callback vf-close();
     callback open-logs-dir();
     in property <int> settings-page-size-index: 1;
     callback settings-page-size(int);

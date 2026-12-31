@@ -1,0 +1,96 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Backend } from "backend.slint";
+import { Btn, TextField, FieldLabel, Spinner, Icon } from "widgets.slint";
+
+export component ValueFilterModal inherits Rectangle {
+    in property <length> parent-width: 800px;
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+    TouchArea { clicked => { Backend.vf-close(); } }
+    Rectangle {
+        width: min(500px, parent.width - 40px);
+        height: min(560px, parent.height - 40px);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        background: Theme.surface;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        TouchArea { }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            HorizontalLayout {
+                Text { text: Backend.vf-title; font-size: 16px; font-weight: 700; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                if Backend.vf-loading: Spinner { size: 16px; }
+            }
+            TextField {
+                value: Backend.vf-search;
+                placeholder: Backend.t("vf.search");
+                edited(t) => { Backend.vf-search = t; Backend.vf-search-changed(t); }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Text { text: Backend.t("vf.selected") + ": " + Backend.vf-selected-count; font-size: 12px; color: Theme.text-dim; vertical-alignment: center; }
+                Text { text: Backend.vf-truncated ? Backend.t("vf.truncated") : ""; font-size: 11px; color: Theme.warning; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+            }
+            if Backend.vf-error != "": Text {
+                text: Backend.vf-error;
+                font-size: 12px;
+                color: Theme.danger;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                min-height: 180px;
+                background: Theme.surface2;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.border;
+                clip: true;
+                ListView {
+                    for item[i] in Backend.vf-rows: Rectangle {
+                        height: 32px;
+                        background: ra.has-hover ? Theme.hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 10px;
+                            Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                y: (parent.height - self.height) / 2;
+                                border-radius: 4px;
+                                border-width: 1.5px;
+                                border-color: item.selected ? Theme.accent : Theme.text-faint;
+                                background: item.selected ? Theme.accent : Theme.surface;
+                                if item.selected: Icon { glyph: "\u{E73E}"; font-size: 12px; color: #ffffff; }
+                            }
+                            Text {
+                                text: item.label;
+                                font-size: 12px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        ra := TouchArea { width: parent.width; height: parent.height; mouse-cursor: MouseCursor.pointer; clicked => { Backend.vf-toggle(i); } }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Btn { text: Backend.t("vf.all"); kind: "ghost"; compact: true; clicked => { Backend.vf-select-all(true); } }
+                Btn { text: Backend.t("vf.none"); kind: "ghost"; compact: true; clicked => { Backend.vf-select-all(false); } }
+                Btn { text: Backend.t("vf.clear-col"); kind: "ghost"; compact: true; clicked => { Backend.vf-clear-column(); } }
+                Rectangle { }
+                Btn { text: Backend.t("cancel"); clicked => { Backend.vf-close(); } }
+                Btn { text: Backend.t("save.apply"); kind: "primary"; enabled: Backend.vf-can-apply; clicked => { Backend.vf-apply(); } }
+            }
+        }
+    }
+}

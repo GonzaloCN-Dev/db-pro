@@ -17,6 +17,8 @@ component FilterBox inherits Rectangle {
     in property <string> op;
     in property <string> tip;
     in property <int> index;
+    in property <bool> value-filterable: false;
+    in property <bool> value-locked: false;
     callback edited(string);
     callback accepted();
 
@@ -57,7 +59,8 @@ component FilterBox inherits Rectangle {
     ti := TextInput {
         x: 34px;
         y: (parent.height - self.height) / 2;
-        width: parent.width - 40px;
+        width: parent.width - (root.value-filterable ? 58px : 40px);
+        enabled: !root.value-locked;
         text: root.value;
         single-line: true;
         font-size: 12px;
@@ -66,6 +69,24 @@ component FilterBox inherits Rectangle {
         selection-foreground-color: #ffffff;
         edited => { root.edited(self.text); }
         accepted => { root.accepted(); }
+    }
+    if root.value-filterable: Rectangle {
+        x: parent.width - 26px;
+        y: 0px;
+        width: 24px;
+        height: parent.height;
+        background: va.has-hover ? Theme.hover : transparent;
+        Icon {
+            glyph: "\u{E70D}";
+            font-size: 11px;
+            color: root.value-locked ? Theme.accent : Theme.text-dim;
+        }
+        va := TouchArea {
+            width: parent.width;
+            height: parent.height;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { Backend.vf-open-clicked(root.index); }
+        }
     }
     pop := PopupWindow {
         x: 0;
@@ -332,6 +353,8 @@ export component DataGrid inherits Rectangle {
                             op: col.filter-op;
                             state: col.filter-state;
                             tip: col.filter-tip;
+                            value-filterable: col.filterable;
+                            value-locked: col.value-locked;
                             edited(t) => { Backend.filter-edited(ci, t); }
                             accepted => { Backend.filter-accepted(ci); }
                         }
@@ -524,6 +547,8 @@ export component DataGrid inherits Rectangle {
                         op: col.filter-op;
                         state: col.filter-state;
                         tip: col.filter-tip;
+                        value-filterable: col.filterable;
+                        value-locked: col.value-locked;
                         edited(t) => { Backend.filter-edited(ci, t); }
                         accepted => { Backend.filter-accepted(ci); }
                     }

@@ -1,0 +1,33 @@
+# Server-side value filter: choose Chile only (exact 29 rows in seeded 200 rows), reopen pre-selection, clear filter (200 rows).
+size 1360 800
+wait 400
+click 100 146
+wait-for connected 8000
+click 100 174
+wait-for table-open 8000
+click 1107 185
+wait-for vf-open 4000
+wait-for vf-rows=7 8000
+assert vf-selected=7
+shot vf-dialog
+click 550 643
+assert vf-selected=0
+click 600 288
+assert vf-selected=1
+click 878 643
+wait-for vf-closed 4000
+wait-for exact-total=29 8000
+assert filter-count=1
+shot vf-filtered
+click 1107 185
+wait-for vf-open 4000
+wait-for vf-rows=7 8000
+assert vf-selected=1
+click 643 643
+wait-for vf-closed 4000
+assert filter-count=0
+wait 400
+click 576 753
+wait-for exact-total=200 8000
+shot vf-cleared
+quit

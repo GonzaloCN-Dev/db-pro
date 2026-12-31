@@ -21,6 +21,7 @@
 #include "core/engines.h"
 #include "core/erraction.h"
 #include "core/sqlcomplete.h"
+#include "core/value_filter.h"
 #include "core/changes.h"
 #include "release_notes.h"
 #include "release_notes_data.h"
@@ -144,6 +145,7 @@ struct ColFilter {
     bool explicit_op = false;
     std::string err;
     bool active = false;
+    int value_count = -1; // >=0 when a server-side value filter is active on this column
 };
 
 enum class TotalMode { Unknown, Estimated, Exact };
@@ -207,6 +209,7 @@ struct TabState {
     std::vector<std::vector<Value>> rows;
     ChangeSet changes;
     std::vector<ColFilter> filters;
+    std::map<int, FilterGroup> value_filters;
     std::vector<double> widths;
     FilterGroup pending_group;
     std::string pending_sig, applied_sig, query_text;
@@ -243,6 +246,7 @@ public:
         B().set_sf_rows(sf_model_);
         B().set_sql_tabs(sql_tabs_model_);
         B().set_ac_rows(ac_model_);
+        B().set_vf_rows(vf_model_);
         init_sql_tabs();
         B().set_mon_metrics(mon_metrics_model_);
         B().set_mon_columns(mon_columns_model_);
@@ -330,6 +334,12 @@ private:
         if (condition == "settings-open") return B().get_settings_open();
         if (condition == "about-open") return B().get_about_open();
         if (condition == "about-notes-present") return !U(B().get_about_notes()).empty();
+        if (condition == "vf-open") return B().get_vf_open();
+        if (condition == "vf-closed") return !B().get_vf_open();
+        if (number_after("vf-rows=", expected)) return (int)vf_vals_.size() == expected;
+        if (number_after("vf-selected=", expected)) return (int)vf_chosen_.size() == expected;
+        if (number_after("vf-col=", expected)) return B().get_vf_col() == expected;
+        if (number_after("exact-total=", expected)) return total_mode_ == TotalMode::Exact && total_ == (uint64_t)expected;
         if (condition == "ac-open") return B().get_ac_open();
         if (condition == "ac-closed") return !B().get_ac_open();
         if (number_after("ac-sel=", expected)) return B().get_ac_sel() == expected && ac_sel_ == expected;
@@ -423,6 +433,8 @@ private:
         store_.settings.page_size = page_size_;
         try { store_.save(); } catch (...) {}
         filter_timer_.stop();
+        vf_timer_.stop();
+        if (vf_cancel_) vf_cancel_->cancel();
         fault_timer_.stop();
         reconnect_timer_.stop();
         if (fetch_cancel_) fetch_cancel_->cancel();
@@ -643,6 +655,30 @@ private:
         }));
         b.on_toggle_query(slint_safe("b.on_toggle_query", [this] { B().set_show_query(!B().get_show_query()); }));
         b.on_open_detail(slint_safe("b.on_open_detail", [this] { open_detail(); }));
+        b.on_vf_open_clicked(slint_safe("b.on_vf_open_clicked", [this](int ci) { open_value_filter(ci); }));
+        b.on_vf_search_changed(slint_safe("b.on_vf_search_changed", [this](slint::SharedString) {
+            vf_timer_.stop();
+            vf_timer_.start(slint::TimerMode::SingleShot, std::chrono::milliseconds(350), slint_safe("timer.vf-search", [this] {
+                if (B().get_vf_open()) load_vf_values(U(B().get_vf_search()), false);
+            }));
+        }));
+        b.on_vf_toggle(slint_safe("b.on_vf_toggle", [this](int i) {
+            if (i < 0 || i >= (int)vf_vals_.size()) return;
+            const Value &v = vf_vals_[(size_t)i];
+            bool chosen = false;
+            for (const auto &c : vf_chosen_) if (same_value(c, v)) { chosen = true; break; }
+            toggle_value_in_choices(vf_chosen_, v, !chosen);
+            render_vf_rows();
+            update_vf_counts();
+        }));
+        b.on_vf_select_all(slint_safe("b.on_vf_select_all", [this](bool all) {
+            for (const auto &v : vf_vals_) toggle_value_in_choices(vf_chosen_, v, all);
+            render_vf_rows();
+            update_vf_counts();
+        }));
+        b.on_vf_apply(slint_safe("b.on_vf_apply", [this] { apply_value_filter(); }));
+        b.on_vf_clear_column(slint_safe("b.on_vf_clear_column", [this] { clear_column_value_filter(); }));
+        b.on_vf_close(slint_safe("b.on_vf_close", [this] { close_value_filter(); }));
 
         // SQL editor
         b.on_run_sql(slint_safe("b.on_run_sql", [this](slint::SharedString t) { run_sql(U(t)); }));
@@ -1306,6 +1342,139 @@ private:
         rebuild_tree();
     }
 
+    // ------------------------------------------------------------------ value filter dialog
+    bool vf_value_chosen(const Value &v) const
+    {
+        for (const auto &c : vf_chosen_) if (same_value(c, v)) return true;
+        return false;
+    }
+
+    void update_vf_counts()
+    {
+        B().set_vf_selected_count((int)vf_chosen_.size());
+        B().set_vf_can_apply(!vf_chosen_.empty());
+    }
+
+    void render_vf_rows()
+    {
+        std::vector<ValueItemUi> rows;
+        for (const auto &v : vf_vals_) {
+            ValueItemUi u {};
+            u.label = S(v.kind == Value::Kind::Null ? tr("vf.null-label") : cell_text(v.display(), 140));
+            u.selected = vf_value_chosen(v);
+            rows.push_back(u);
+        }
+        vf_model_->set_vector(rows);
+        update_vf_counts();
+    }
+
+    void load_vf_values(const std::string &search, bool first)
+    {
+        if (!connected_ || !table_open_ || vf_col_ < 0 || vf_col_ >= (int)meta_.columns.size()) return;
+        if (vf_cancel_) vf_cancel_->cancel();
+        vf_cancel_ = std::make_shared<CancelToken>();
+        auto tok = vf_cancel_;
+        uint64_t vg = ++vf_gen_, cg = conn_gen_;
+        auto c = conn_;
+        TableMeta meta = meta_;
+        DistinctRequest req;
+        req.column = meta_.columns[vf_col_].name;
+        req.search = search;
+        req.limit = 200;
+        int limit_s = store_.settings.query_timeout;
+        B().set_vf_loading(true);
+        B().set_vf_error(S(""));
+        spawn([this, c, meta, req, tok, vg, cg, limit_s, first] {
+            try {
+                Deadline dl(tok, limit_s);
+                auto vals = c->distinct_values(meta, req, tok);
+                post([this, vg, cg, vals = std::move(vals), first]() mutable {
+                    if (vg != vf_gen_ || cg != conn_gen_ || !table_open_) return;
+                    if (first) {
+                        const FilterGroup *prev = nullptr;
+                        auto it = value_filters_.find(vf_col_);
+                        if (it != value_filters_.end()) prev = &it->second;
+                        std::vector<bool> checks = initial_value_checks(prev, vals);
+                        vf_chosen_.clear();
+                        for (size_t i = 0; i < vals.size(); ++i) if (checks[i]) vf_chosen_.push_back(vals[i]);
+                    }
+                    vf_vals_ = std::move(vals);
+                    B().set_vf_loading(false);
+                    B().set_vf_truncated(vf_vals_.size() >= 200);
+                    render_vf_rows();
+                });
+            } catch (const std::exception &e) {
+                std::string m = e.what();
+                post([this, vg, m] {
+                    if (vg != vf_gen_) return;
+                    B().set_vf_loading(false);
+                    B().set_vf_error(S(m));
+                    B().set_vf_can_apply(false);
+                });
+            }
+        });
+    }
+
+    void open_value_filter(int ci)
+    {
+        if (!table_open_ || !connected_ || ci < 0 || ci >= (int)meta_.columns.size()) return;
+        if (meta_.columns[ci].cls == TypeClass::Binary) return;
+        if (ci >= (int)filters_.size()) return;
+        if (!changes_.empty()) { set_status(tr("unsaved.title")); return; }
+        vf_col_ = ci;
+        B().set_vf_col(ci);
+        B().set_vf_title(S(trf("vf.title", { meta_.columns[ci].name })));
+        B().set_vf_search(S(""));
+        vf_vals_.clear();
+        vf_chosen_.clear();
+        vf_model_->set_vector({});
+        update_vf_counts();
+        B().set_vf_open(true);
+        load_vf_values("", true);
+    }
+
+    void close_value_filter()
+    {
+        vf_timer_.stop();
+        if (vf_cancel_) vf_cancel_->cancel();
+        ++vf_gen_;
+        B().set_vf_open(false);
+    }
+
+    void apply_value_filter()
+    {
+        if (!table_open_ || vf_col_ < 0 || vf_col_ >= (int)filters_.size()) return;
+        if (!changes_.empty()) { set_status(tr("unsaved.title")); return; }
+        if (vf_chosen_.empty()) return;
+        FilterGroup fg = make_value_filter(meta_.columns[vf_col_].name, vf_chosen_);
+        size_t n = vf_chosen_.size();
+        int ci = vf_col_;
+        close_value_filter();
+        if (fg.empty()) {
+            value_filters_.erase(ci);
+            filters_[ci] = ColFilter();
+        } else {
+            value_filters_[ci] = std::move(fg);
+            filters_[ci].text = trf("vf.summary", { std::to_string(n) });
+            filters_[ci].value_count = (int)n;
+            filters_[ci].active = true;
+            filters_[ci].err.clear();
+        }
+        apply_filters(true);
+        refresh_columns();
+    }
+
+    void clear_column_value_filter()
+    {
+        if (vf_col_ >= 0 && vf_col_ < (int)filters_.size()) {
+            value_filters_.erase(vf_col_);
+            filters_[vf_col_] = ColFilter();
+        }
+        close_value_filter();
+        apply_filters(true);
+        refresh_columns();
+    }
+
     // ------------------------------------------------------------------ unsaved-change guard
     void guard(std::function<void()> proceed)
     {
@@ -1394,6 +1563,7 @@ private:
         t.rows = std::move(rows_);
         t.changes = std::move(changes_);
         t.filters = filters_;
+        t.value_filters = value_filters_;
         t.widths = widths_;
         t.pending_group = pending_group_;
         t.pending_sig = pending_sig_;
@@ -1421,6 +1591,7 @@ private:
         rows_ = std::move(t.rows);
         changes_ = std::move(t.changes);
         filters_ = t.filters;
+        value_filters_ = t.value_filters;
         widths_ = t.widths;
         pending_group_ = t.pending_group;
         pending_sig_ = t.pending_sig;
@@ -1586,6 +1757,7 @@ private:
                         req_ = PageRequest();
                         req_.limit = (uint32_t)page_size_;
                         filters_.assign(meta_.columns.size(), ColFilter());
+                        value_filters_.clear();
                         applied_sig_.clear();
                         total_mode_ = TotalMode::Unknown;
                         total_ = 0;
@@ -1834,6 +2006,7 @@ private:
         u.filter_op = S(ops.empty() ? "" : op_symbol(ops[std::clamp(f.op, 0, (int)ops.size() - 1)]));
         u.filter_state = !f.err.empty() ? 2 : f.active ? 1 : 0;
         u.filter_tip = S(f.err);
+        u.value_locked = f.value_count >= 0;
         return u;
     }
 
@@ -1999,6 +2172,7 @@ private:
             if (!changes_.empty()) { set_status(tr("unsaved.title")); return; }
             SavedFilter sf = list[(size_t)row];
             for (auto &f : filters_) f = ColFilter();
+        value_filters_.clear();
             int skipped = 0;
             for (auto &it : sf.items) {
                 bool done = false;
@@ -2301,9 +2475,27 @@ private:
         std::string err_msg;
         bool ok = true;
         std::string sig;
+        auto append_sig = [](auto &&self, const FilterGroup &g, std::string &out) -> void {
+            for (const auto &c : g.conds) {
+                out += c.column + "\x1f" + std::to_string((int)c.op) + "\x1f";
+                for (const auto &v : c.values) out += std::to_string((int)v.kind) + ":" + std::to_string(v.i) + ":" + std::to_string(v.d) + ":" + v.s + "\x1e";
+            }
+            for (const auto &sub : g.groups) { out += "G(" + std::to_string((int)g.logic); self(self, sub, out); out += ")"; }
+        };
         for (size_t ci = 0; ci < filters_.size(); ++ci) {
             ColFilter &f = filters_[ci];
             f.err.clear();
+            auto vfit = value_filters_.find(ci);
+            if (vfit != value_filters_.end() && !vfit->second.empty()) {
+                f.active = true;
+                if (f.value_count < 0) f.value_count = 1;
+                g.groups.push_back(vfit->second);
+                sig += "vf\x1f" + std::to_string(ci) + "\x1f";
+                append_sig(append_sig, vfit->second, sig);
+                refresh_col(ci);
+                continue;
+            }
+            f.value_count = -1;
             f.active = false;
             auto ops = col_ops(ci);
             if (!ops.empty()) {
@@ -2351,6 +2543,7 @@ private:
         if (!table_open_) return;
         if (!changes_.empty()) { set_status(tr("unsaved.title")); return; }
         for (auto &f : filters_) f = ColFilter();
+        value_filters_.clear();
         apply_filters(true);
     }
 
@@ -2372,8 +2565,11 @@ private:
         if (!changes_.empty()) { set_status(tr("unsaved.title")); return; }
         ColFilter &f = filters_[ci];
         if (idx <= 0) {
+            value_filters_.erase(ci);
             f = ColFilter();
         } else if (idx - 1 < (int)menu_ops_.size()) {
+            value_filters_.erase(ci);
+            f.value_count = -1;
             auto ops = col_ops(ci);
             Op chosen = menu_ops_[idx - 1];
             for (size_t k = 0; k < ops.size(); ++k)
@@ -3641,6 +3837,13 @@ private:
     std::vector<std::vector<Value>> rows_;
     ChangeSet changes_;
     std::vector<ColFilter> filters_;
+    std::map<int, FilterGroup> value_filters_;
+    std::shared_ptr<slint::VectorModel<ValueItemUi>> vf_model_ = std::make_shared<slint::VectorModel<ValueItemUi>>();
+    std::vector<Value> vf_vals_, vf_chosen_;
+    std::shared_ptr<CancelToken> vf_cancel_;
+    uint64_t vf_gen_ = 0;
+    int vf_col_ = -1;
+    slint::Timer vf_timer_;
     std::vector<double> widths_;
     FilterGroup pending_group_;
     std::string pending_sig_, applied_sig_;
