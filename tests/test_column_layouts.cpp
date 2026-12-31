@@ -80,3 +80,42 @@ TEST(layout_persists_per_table_and_survives_corrupt_file)
     s3.load();
     CHECK(s3.get(a).hidden.empty());
 }
+
+TEST(layout_pinned_columns_first_visible_and_persisted_by_name)
+{
+    ColumnLayout l;
+    l.order = { "email", "id", "name" };
+    l.pinned = { "name", "ghost", "name" }; // "name" pinned once; ghost ignored
+    l.hidden = { "name", "id" };            // pinned "name" forced visible; id stays hidden
+    ColumnView v = resolve_layout(l, { "id", "name", "email", "created" });
+    CHECK_EQ(v.pinned.size(), size_t(4));
+    CHECK(v.pinned[1]);
+    CHECK(!v.hidden[1]); // pinned forced visible
+    CHECK(v.hidden[0]);  // non-pinned hidden kept
+    CHECK_EQ(v.order[0], size_t(1)); // pinned "name" first in view.order
+    for (size_t p = 1; p < v.order.size(); ++p) CHECK(!v.pinned[v.order[p]] || p == 0);
+
+    ColumnLayout back = layout_from_view(v, { "id", "name", "email", "created" });
+    CHECK_EQ(back.pinned.size(), size_t(1));
+    CHECK_EQ(back.pinned[0], std::string("name"));
+
+    fs::path d = fs::temp_directory_path() / "dbpro_layout_pin_persist";
+    std::error_code ec;
+    fs::remove_all(d, ec);
+    {
+        ColumnLayouts s(d.string());
+        s.set("k", back);
+        CHECK(s.save());
+    }
+    ColumnLayouts s2(d.string());
+    s2.load();
+    CHECK_EQ(s2.get("k").pinned.size(), size_t(1));
+    CHECK_EQ(s2.get("k").pinned[0], std::string("name"));
+
+    // Old JSON without "pinned" key loads cleanly with empty pinned.
+    std::ofstream(d / "column_layouts.json", std::ios::trunc) << R"({"version":1,"tables":{"old":{"order":["id"],"hidden":[]}}})";
+    ColumnLayouts s3(d.string());
+    s3.load();
+    CHECK(s3.get("old").pinned.empty());
+    fs::remove_all(d, ec);
+}

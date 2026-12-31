@@ -17,25 +17,33 @@ namespace fs = std::filesystem;
 ColumnView resolve_layout(const ColumnLayout &layout, const std::vector<std::string> &columns)
 {
     ColumnView v;
-    std::vector<bool> used(columns.size(), false);
+    size_t n = columns.size();
+    v.pinned.assign(n, false);
+    std::set<std::string> pin_names(layout.pinned.begin(), layout.pinned.end());
+    for (size_t k = 0; k < n; ++k)
+        if (pin_names.count(columns[k])) v.pinned[k] = true;
+
+    std::vector<bool> used(n, false);
+    for (size_t k = 0; k < n; ++k)
+        if (v.pinned[k]) { v.order.push_back(k); used[k] = true; }
     for (const auto &name : layout.order) {
-        for (size_t k = 0; k < columns.size(); ++k)
-            if (!used[k] && columns[k] == name) {
+        for (size_t k = 0; k < n; ++k)
+            if (!used[k] && !v.pinned[k] && columns[k] == name) {
                 v.order.push_back(k);
                 used[k] = true;
                 break;
             }
     }
-    for (size_t k = 0; k < columns.size(); ++k)
+    for (size_t k = 0; k < n; ++k)
         if (!used[k]) v.order.push_back(k);
-    v.hidden.assign(columns.size(), false);
+
+    v.hidden.assign(n, false);
     std::set<std::string> hid(layout.hidden.begin(), layout.hidden.end());
-    size_t visible = columns.size();
-    for (size_t k = 0; k < columns.size(); ++k)
-        if (hid.count(columns[k])) {
-            v.hidden[k] = true;
-            --visible;
-        }
+    size_t visible = 0;
+    for (size_t k = 0; k < n; ++k) {
+        v.hidden[k] = (hid.count(columns[k]) > 0) && !v.pinned[k];
+        if (!v.hidden[k]) ++visible;
+    }
     if (visible == 0 && !columns.empty()) v.hidden[v.order[0]] = false;
     return v;
 }
@@ -51,6 +59,8 @@ ColumnLayout layout_from_view(const ColumnView &view, const std::vector<std::str
     if (natural) l.order.clear();
     for (size_t k = 0; k < view.hidden.size() && k < columns.size(); ++k)
         if (view.hidden[k]) l.hidden.push_back(columns[k]);
+    for (size_t k = 0; k < view.pinned.size() && k < columns.size(); ++k)
+        if (view.pinned[k]) l.pinned.push_back(columns[k]);
     return l;
 }
 
@@ -73,7 +83,7 @@ ColumnLayout ColumnLayouts::get(const std::string &key) const
 
 void ColumnLayouts::set(const std::string &key, const ColumnLayout &layout)
 {
-    if (layout.order.empty() && layout.hidden.empty()) items_.erase(key);
+    if (layout.order.empty() && layout.hidden.empty() && layout.pinned.empty()) items_.erase(key);
     else items_[key] = layout;
 }
 
@@ -91,7 +101,8 @@ void ColumnLayouts::load()
             ColumnLayout l;
             for (auto &n : v.value("order", json::array())) if (n.is_string()) l.order.push_back(n.get<std::string>());
             for (auto &n : v.value("hidden", json::array())) if (n.is_string()) l.hidden.push_back(n.get<std::string>());
-            if (!l.order.empty() || !l.hidden.empty()) items_[key] = std::move(l);
+            for (auto &n : v.value("pinned", json::array())) if (n.is_string()) l.pinned.push_back(n.get<std::string>());
+            if (!l.order.empty() || !l.hidden.empty() || !l.pinned.empty()) items_[key] = std::move(l);
         }
     } catch (...) {
         items_.clear(); // a corrupt file must never block opening tables
@@ -101,7 +112,7 @@ void ColumnLayouts::load()
 bool ColumnLayouts::save() const
 {
     json tables = json::object();
-    for (auto &[key, l] : items_) tables[key] = { { "order", l.order }, { "hidden", l.hidden } };
+    for (auto &[key, l] : items_) tables[key] = { { "order", l.order }, { "hidden", l.hidden }, { "pinned", l.pinned } };
     fs::path dir(platform::widen(dir_));
     fs::path p = dir / L"column_layouts.json";
     fs::path tmp = p;

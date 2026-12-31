@@ -11,11 +11,13 @@ namespace dbp {
 struct ColumnLayout {
     std::vector<std::string> order;  // preferred display order (may miss or list unknown names)
     std::vector<std::string> hidden;
+    std::vector<std::string> pinned; // column names pinned to the left frozen overlay (always shown)
 };
 
 struct ColumnView {
-    std::vector<size_t> order;  // display order: indexes into the real column list, every column exactly once
-    std::vector<bool> hidden;   // indexed by real column index; never all true
+    std::vector<size_t> order;  // display order: pinned first, then others; every column exactly once
+    std::vector<bool> hidden;   // indexed by real column index; pinned never hidden; never all true
+    std::vector<bool> pinned;   // indexed by real column index
 };
 
 // Resolves a stored layout against the table's current columns. Unknown names are ignored, new columns
