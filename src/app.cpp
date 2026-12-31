@@ -362,6 +362,8 @@ private:
         if (condition == "columns-open") return B().get_colcfg_open();
         if (number_after("columns-hidden=", expected)) { int n = 0; for (bool h : view_.hidden) n += h ? 1 : 0; return n == expected; }
         if (number_after("columns-first=", expected)) { return !view_.order.empty() && (int)view_.order[0] == expected; }
+        if (number_after("columns-pinned=", expected)) { int n = 0; for (bool p : view_.pinned) n += p ? 1 : 0; return n == expected; }
+        if (condition == "first-col-pinned") return !view_.order.empty() && view_.order[0] < view_.pinned.size() && view_.pinned[view_.order[0]];
         if (condition == "sf-open") return B().get_sf_open();
         if (number_after("saved-filters=", expected)) return (int)saved_filters_.list(layout_key()).size() == expected;
         if (number_after("filter-count=", expected)) return B().get_filter_count() == expected;
@@ -1540,6 +1542,7 @@ private:
         columns_model_->set_vector({});
         rows_model_->set_vector({});
         B().set_content_width(0);
+        B().set_pinned_width(0);
         B().set_pending_count(0);
         B().set_table_title(S(""));
         B().set_query_text(S(""));
@@ -1811,7 +1814,9 @@ private:
         u.type_label = S(type_class_label(col));
         ensure_view();
         u.hidden = view_.hidden[ci];
+        u.pinned = view_.pinned[ci];
         u.x = (float)col_x(ci);
+        u.px = (float)pinned_offset(ci);
         u.width = u.hidden ? 0.0f : (float)widths_[ci];
         u.pk = col.is_pk();
         u.sort = 0;
@@ -2036,9 +2041,20 @@ private:
 
     void apply_layout() { view_ = resolve_layout(layouts_.get(layout_key()), column_names()); }
 
+    void normalize_pinned_order()
+    {
+        std::vector<size_t> pins, rest;
+        for (size_t k : view_.order) {
+            if (k >= view_.pinned.size()) continue;
+            (view_.pinned[k] ? pins : rest).push_back(k);
+        }
+        pins.insert(pins.end(), rest.begin(), rest.end());
+        view_.order = std::move(pins);
+    }
+
     void ensure_view()
     {
-        if (view_.order.size() != meta_.columns.size() || view_.hidden.size() != meta_.columns.size()) apply_layout();
+        if (view_.order.size() != meta_.columns.size() || view_.hidden.size() != meta_.columns.size() || view_.pinned.size() != meta_.columns.size()) apply_layout();
         if (widths_.size() != meta_.columns.size()) {
             size_t old = widths_.size();
             widths_.resize(meta_.columns.size());
@@ -2046,14 +2062,37 @@ private:
         }
     }
 
-    double col_x(size_t ci)
+    double pinned_width()
+    {
+        ensure_view();
+        double w = 0;
+        for (size_t k = 0; k < meta_.columns.size() && k < widths_.size(); ++k)
+            if (view_.pinned[k] && !view_.hidden[k]) w += widths_[k];
+        return w;
+    }
+
+    double pinned_offset(size_t ci)
     {
         ensure_view();
         double x = 0;
         for (size_t p = 0; p < view_.order.size(); ++p) {
             size_t k = view_.order[p];
             if (k == ci) break;
-            if (k < view_.hidden.size() && k < widths_.size() && !view_.hidden[k]) x += widths_[k];
+            if (k < view_.pinned.size() && k < view_.hidden.size() && k < widths_.size() && view_.pinned[k] && !view_.hidden[k]) x += widths_[k];
+        }
+        return x;
+    }
+
+    double col_x(size_t ci)
+    {
+        ensure_view();
+        if (ci < view_.pinned.size() && view_.pinned[ci]) return pinned_offset(ci);
+        // Non-pinned columns sit after the pinned block inside the scrolling content and slide underneath the overlay.
+        double x = pinned_width();
+        for (size_t p = 0; p < view_.order.size(); ++p) {
+            size_t k = view_.order[p];
+            if (k == ci) break;
+            if (k < view_.hidden.size() && k < widths_.size() && !view_.hidden[k] && !(k < view_.pinned.size() && view_.pinned[k])) x += widths_[k];
         }
         return x;
     }
@@ -2067,6 +2106,7 @@ private:
             size_t k = view_.order[p];
             u.name = S(meta_.columns[k].name);
             u.shown = !view_.hidden[k];
+            u.pinned = view_.pinned[k];
             u.first = p == 0;
             u.last = p + 1 == view_.order.size();
             rows.push_back(u);
@@ -2093,6 +2133,7 @@ private:
             ensure_view();
             if (row < 0 || (size_t)row >= view_.order.size()) return;
             size_t k = view_.order[(size_t)row];
+            if (view_.pinned[k]) { set_status(tr("cols.pinned-hint")); rebuild_colcfg(); return; }
             if (!view_.hidden[k]) {
                 size_t shown = 0;
                 for (bool h : view_.hidden) shown += h ? 0 : 1;
@@ -2107,6 +2148,16 @@ private:
             int to = row + dir;
             if (row < 0 || to < 0 || (size_t)row >= view_.order.size() || (size_t)to >= view_.order.size()) return;
             std::swap(view_.order[(size_t)row], view_.order[(size_t)to]);
+            normalize_pinned_order();
+            store_view();
+        }));
+        b.on_colcfg_pin(slint_safe("b.on_colcfg_pin", [this](int row) {
+            ensure_view();
+            if (row < 0 || (size_t)row >= view_.order.size()) return;
+            size_t k = view_.order[(size_t)row];
+            view_.pinned[k] = !view_.pinned[k];
+            if (view_.pinned[k]) view_.hidden[k] = false;
+            normalize_pinned_order();
             store_view();
         }));
         b.on_colcfg_reset(slint_safe("b.on_colcfg_reset", [this] {
@@ -2127,6 +2178,7 @@ private:
         }
         columns_model_->set_vector(v);
         B().set_content_width((float)total);
+        B().set_pinned_width((float)pinned_width());
     }
 
     void refresh_col(size_t ci)

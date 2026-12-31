@@ -417,14 +417,16 @@ export component ColumnsDialog inherits Modal {
                     spacing: 6px;
                     Check {
                         checked: c.shown;
+                        enabled: !c.pinned;
                         y: (parent.height - self.height) / 2;
                         toggled => { Backend.colcfg-toggle(i); }
                     }
+                    IconBtn { glyph: "\u{E718}"; active: c.pinned; y: (parent.height - self.height) / 2; clicked => { Backend.colcfg-pin(i); } }
                     Text {
                         horizontal-stretch: 1;
                         text: c.name;
                         font-size: 12px;
-                        color: c.shown ? Theme.text : Theme.text-faint;
+                        color: c.shown || c.pinned ? Theme.text : Theme.text-faint;
                         vertical-alignment: center;
                         overflow: elide;
                     }

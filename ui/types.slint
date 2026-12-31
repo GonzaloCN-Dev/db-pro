@@ -13,6 +13,8 @@ export struct ColumnUi {
     align-right: bool,
     filterable: bool,
     hidden: bool,
+    pinned: bool,
+    px: length,
 }
 
 export struct ColumnCfgUi {
@@ -20,6 +22,7 @@ export struct ColumnCfgUi {
     shown: bool,
     first: bool,
     last: bool,
+    pinned: bool,
 }
 
 export struct CellUi {

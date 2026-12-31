@@ -238,7 +238,7 @@ export component DataGrid inherits Rectangle {
                     }
                     for col[ci] in Backend.columns: Rectangle {
                         x: col.x + GridMetrics.gutter;
-                        visible: !col.hidden;
+                        visible: !col.hidden && !col.pinned;
                         width: col.width;
                         height: parent.height;
                         background: hta.has-hover ? Theme.hover : transparent;
@@ -320,7 +320,7 @@ export component DataGrid inherits Rectangle {
                     }
                     for col[ci] in Backend.columns: Rectangle {
                         x: col.x + GridMetrics.gutter;
-                        visible: !col.hidden;
+                        visible: !col.hidden && !col.pinned;
                         width: col.width;
                         height: parent.height;
                         if col.filterable: FilterBox {
@@ -372,7 +372,7 @@ export component DataGrid inherits Rectangle {
                             }
                             for cell[ci] in row.cells: GridCellView {
                                 x: Backend.columns[ci].x + GridMetrics.gutter;
-                                visible: !Backend.columns[ci].hidden;
+                                visible: !Backend.columns[ci].hidden && !Backend.columns[ci].pinned;
                                 width: Backend.columns[ci].width;
                                 height: parent.height;
                                 cell: cell;
@@ -393,7 +393,7 @@ export component DataGrid inherits Rectangle {
                                 height: 1px;
                                 background: Theme.grid-line;
                             }
-                            if Backend.edit-row == ri && Backend.edit-col >= 0: Rectangle {
+                            if Backend.edit-row == ri && Backend.edit-col >= 0 && !Backend.columns[Backend.edit-col].pinned: Rectangle {
                                 x: Backend.columns[Backend.edit-col].x + GridMetrics.gutter;
                                 width: max(Backend.columns[Backend.edit-col].width, 160px);
                                 height: parent.height;
@@ -457,6 +457,129 @@ export component DataGrid inherits Rectangle {
                 }
             }
         }
+    }
+
+    // Frozen pinned columns overlay: drawn above the horizontally scrolling layer.
+    if Backend.pinned-width > 0px: Rectangle {
+        x: GridMetrics.gutter;
+        y: 0px;
+        width: Backend.pinned-width;
+        height: root.height - (hs.visible ? hs.height : 0px);
+        clip: true;
+        background: Theme.surface;
+        VerticalLayout {
+            spacing: 0px;
+            Rectangle {
+                height: GridMetrics.header-height;
+                background: Theme.surface2;
+                for col[ci] in Backend.columns: Rectangle {
+                    x: col.px;
+                    visible: col.pinned && !col.hidden;
+                    width: col.width;
+                    height: parent.height;
+                    background: hta-p.has-hover ? Theme.hover : Theme.surface2;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 4px;
+                        if col.pk: Icon { glyph: "\u{E8D7}"; font-size: 10px; color: Theme.warning; width: 12px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: col.name; font-size: 12px; font-weight: 600; color: Theme.text; overflow: elide; }
+                            Text { text: col.type-label; font-size: 9px; color: Theme.text-faint; overflow: elide; }
+                        }
+                        Icon { glyph: "\u{E718}"; font-size: 10px; color: Theme.accent; width: 12px; }
+                        if col.sort != 0: Icon { glyph: col.sort == 1 ? "\u{E74A}" : "\u{E74B}"; font-size: 11px; color: Theme.accent; width: 12px; }
+                    }
+                    hta-p := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { Backend.sort-clicked(ci, false); }
+                    }
+                    rh-p := TouchArea {
+                        x: parent.width - 6px;
+                        width: 6px;
+                        mouse-cursor: MouseCursor.col-resize;
+                        moved => {
+                            if (self.pressed) {
+                                Backend.column-resized(ci, max(48px, col.width + (self.mouse-x - self.pressed-x)));
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: GridMetrics.filter-height;
+                background: Theme.surface2;
+                for col[ci] in Backend.columns: Rectangle {
+                    x: col.px;
+                    visible: col.pinned && !col.hidden;
+                    width: col.width;
+                    height: parent.height;
+                    if col.filterable: FilterBox {
+                        x: 3px;
+                        width: parent.width - 6px;
+                        y: (parent.height - self.height) / 2;
+                        index: ci;
+                        value: col.filter-text;
+                        op: col.filter-op;
+                        state: col.filter-state;
+                        tip: col.filter-tip;
+                        edited(t) => { Backend.filter-edited(ci, t); }
+                        accepted => { Backend.filter-accepted(ci); }
+                    }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                ListView {
+                    for row[ri] in Backend.rows: Rectangle {
+                        height: GridMetrics.row-height;
+                        background: row.state == 1 ? Theme.inserted : row.state == 2 ? Theme.deleted : (Backend.sel-row == ri ? Theme.selection.with-alpha(0.35) : (mod(ri, 2) == 1 ? Theme.surface2 : Theme.surface));
+                        for col[ci] in Backend.columns: GridCellView {
+                            x: col.px;
+                            visible: col.pinned && !col.hidden;
+                            width: col.width;
+                            height: parent.height;
+                            cell: row.cells[ci];
+                            right: col.align-right;
+                            row-state: row.state;
+                            selected: Backend.sel-row == ri && Backend.sel-col == ci;
+                            clicked => { fs.focus(); Backend.cell-clicked(ri, ci); }
+                            double-clicked => { Backend.edit-select-all = true; Backend.cell-double-clicked(ri, ci); }
+                        }
+                        if Backend.edit-row == ri && Backend.edit-col >= 0 && Backend.columns[Backend.edit-col].pinned: Rectangle {
+                            x: Backend.columns[Backend.edit-col].px;
+                            width: max(Backend.columns[Backend.edit-col].width, 160px);
+                            height: parent.height;
+                            background: Theme.surface;
+                            border-width: 2px;
+                            border-color: Theme.accent;
+                            edp := TextInput {
+                                x: 6px;
+                                width: parent.width - 12px;
+                                text: Backend.edit-text;
+                                single-line: true;
+                                font-size: 12px;
+                                color: Theme.text;
+                                edited => { Backend.edit-text = self.text; }
+                                accepted => { Backend.commit-edit(self.text, 1); fs.focus(); }
+                                key-pressed(e) => {
+                                    if (e.text == Key.Escape) { Backend.cancel-edit(); fs.focus(); return accept; }
+                                    return reject;
+                                }
+                                init => {
+                                    self.focus();
+                                    if (Backend.edit-select-all) {
+                                        self.select-all();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { x: parent.width - 2px; width: 2px; height: parent.height; background: Theme.accent; }
     }
 }
 

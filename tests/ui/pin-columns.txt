@@ -1,0 +1,28 @@
+# Pin the first column (id) in Columns dialog, verify frozen overlay while scrolling horizontally, then unpin.
+size 1360 800
+wait 400
+click 100 146
+wait-for connected 8000
+click 100 174
+wait-for table-open 8000
+assert columns-pinned=0
+click 1202 100
+wait 300
+assert columns-open
+click 522 279
+wait 300
+assert columns-pinned=1
+assert first-col-pinned
+click 859 610
+wait 300
+shot pinned-grid
+click 1202 100
+wait 300
+assert columns-open
+click 522 279
+wait 300
+assert columns-pinned=0
+click 859 610
+wait 300
+shot unpinned-grid
+quit

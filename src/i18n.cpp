@@ -219,6 +219,8 @@ const Entry kTable[] = {
     { "sql.tab-title", "Query {0}", "Consulta {0}" },
     { "cols.title", "Columns", "Columnas" },
     { "cols.note", "Choose which columns to show and in what order. This only changes the view of this table on this connection; the data and the saved SQL are not affected.", "Elige qué columnas mostrar y en qué orden. Solo cambia la vista de esta tabla en esta conexión; los datos y el SQL no se modifican." },
+    { "cols.pin", "Pin / unpin column", "Fijar o desanclar columna" },
+    { "cols.pinned-hint", "This column is pinned. Unpin it in Columns before hiding it.", "Esta columna está anclada. Desanclála en Columnas antes de ocultarla." },
     { "cols.reset", "Show all", "Mostrar todas" },
     { "cols.keep-one", "At least one column must stay visible.", "Debe quedar al menos una columna visible." },
     { "cols.has-filter", "Clear this column's filter before hiding it.", "Quita el filtro de esta columna antes de ocultarla." },

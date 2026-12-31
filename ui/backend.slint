@@ -202,6 +202,8 @@ export global Backend {
     callback colcfg-open-clicked();
     callback colcfg-toggle(int);
     callback colcfg-move(int, int);
+    callback colcfg-pin(int);
+    in property <length> pinned-width: 0px;
     callback colcfg-reset();
     callback open-detail();
 
