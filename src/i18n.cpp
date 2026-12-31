@@ -139,6 +139,7 @@ const Entry kTable[] = {
     { "drv.outdated-count", "{0} downloaded driver(s) are outdated or incompatible.", "{0} driver(s) descargado(s) están desactualizados o son incompatibles." },
     { "drv.updated-summary", "Drivers updated: {0} ok, {1} failed.", "Drivers actualizados: {0} correctos, {1} con error." },
     { "diag.copy", "Copy diagnostic report", "Copiar informe de diagnóstico" },
+    { "diag.copy-short", "Report", "Informe" },
     { "diag.copied", "Diagnostic report copied to clipboard.", "Informe de diagnóstico copiado al portapapeles." },
     { "conn.engine-unavailable", "This engine is not available in this build yet.", "Este motor aún no está disponible en esta versión." },
     { "conn.file-missing", "That file does not exist.", "Ese archivo no existe." },

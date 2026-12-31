@@ -26,6 +26,7 @@
 #include "core/activity_view.h"
 #include "diagnostics.h"
 #include "drivers/driver_manager.h"
+#include "drivers/driver_api.h"
 #include "i18n.h"
 #include "platform.h"
 #include "selftest.h"
@@ -491,6 +492,7 @@ private:
         b.on_open_drivers_dir(slint_safe("b.on_open_drivers_dir", [this] { platform::open_folder(drivers::user_drivers_dir()); }));
         b.on_open_logs_dir(slint_safe("b.on_open_logs_dir", [this] { platform::open_folder(platform::data_dir() + "\\logs"); }));
         b.on_settings_update_drivers(slint_safe("b.on_settings_update_drivers", [this] { start_update_outdated_drivers(); }));
+        b.on_copy_diagnostics(slint_safe("b.on_copy_diagnostics", [this] { copy_diagnostics_report(); }));
 
         // tabs and monitor
         b.on_tab_clicked(slint_safe("b.on_tab_clicked", [this](int i) { switch_tab(i); }));
@@ -700,6 +702,31 @@ private:
                 std::string sum = trf("drv.updated-summary", { std::to_string(ok_n), std::to_string(fail_n) });
                 set_status(sum);
                 if (fail_n > 0) notify(tr("drv.update-stale"), fail_detail);
+            });
+        });
+    }
+
+    void copy_diagnostics_report()
+    {
+        // Hash/probe drivers off the UI thread; touch clipboard back on the UI thread.
+        spawn([this] {
+            static const char *ids[] = { "mysql", "postgres", "mssql", "mongodb", "duckdb" };
+            std::vector<std::string> lines;
+            for (const char *id : ids) {
+                auto st = drivers::status_for_engine(id);
+                const char *state = st.state == drivers::State::BuiltIn ? "built-in"
+                                  : st.state == drivers::State::Ready ? "ready"
+                                  : st.state == drivers::State::Missing ? "missing"
+                                  : st.state == drivers::State::Incompatible ? "incompatible" : "not-implemented";
+                std::string lib = st.detail;
+                size_t slash = lib.find_last_of("/\\");
+                if (slash != std::string::npos) lib = lib.substr(slash + 1);
+                lines.push_back(std::string(id) + " " + state + (lib.empty() ? "" : " " + lib.substr(0, 80)));
+            }
+            std::string log = diagnostics::read_caught_log_tail(40);
+            std::string report = diagnostics::format_diagnostics_report(brand::kVersion, DBPRO_DRIVER_ABI, lines, log);
+            post([this, report] {
+                if (platform::clipboard_set(report)) set_status(tr("diag.copied"));
             });
         });
     }

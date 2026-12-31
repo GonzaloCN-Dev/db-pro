@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <mutex>
 #include <sstream>
@@ -99,6 +100,48 @@ void append_record(const std::string &record) noexcept
     t_in_log = true;
     write_record(record);
     t_in_log = false;
+}
+
+std::string lower_ascii(std::string s)
+{
+    for (char &c : s) c = (char)std::tolower((unsigned char)c);
+    return s;
+}
+
+bool is_safe_log_line(const std::string &line)
+{
+    if (line.empty()) return false;
+    bool allowed = line.find("caught-ui-exception") != std::string::npos ||
+                   line.find("exception code=") != std::string::npos ||
+                   line.find("previous-session abnormal-exit") != std::string::npos ||
+                   line.find("event session-exit-clean") != std::string::npos;
+    if (!allowed) return false;
+    std::string low = lower_ascii(line);
+    return low.find("password") == std::string::npos && low.find("select") == std::string::npos;
+}
+
+std::string filter_safe_log_lines(const std::string &raw, size_t max_lines)
+{
+    std::vector<std::string> kept;
+    size_t pos = 0;
+    while (pos <= raw.size()) {
+        size_t nl = raw.find('\n', pos);
+        if (nl == std::string::npos) nl = raw.size();
+        std::string line = raw.substr(pos, nl - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (is_safe_log_line(line)) {
+            kept.push_back(line);
+            if (kept.size() > max_lines) kept.erase(kept.begin());
+        }
+        if (nl == raw.size()) break;
+        pos = nl + 1;
+    }
+    std::string out;
+    for (size_t i = 0; i < kept.size(); ++i) {
+        if (i) out.push_back('\n');
+        out += kept[i];
+    }
+    return out;
 }
 
 std::string safe_tag(const std::string &input)
@@ -263,6 +306,47 @@ void record_caught_exception(const std::string &site, const std::string &type_na
 void record_event(const std::string &tag) noexcept
 {
     append_record(std::string("event ") + safe_tag(tag));
+}
+
+std::string read_caught_log_tail(size_t max_lines)
+{
+    if (max_lines == 0) return {};
+    namespace fs = std::filesystem;
+    fs::path p = fs::path(platform::widen(platform::data_dir())) / L"logs" / L"crashes.log";
+    std::error_code ec;
+    uintmax_t sz = fs::file_size(p, ec);
+    if (ec || sz == 0) return {};
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return {};
+    constexpr uintmax_t kWindow = 64 * 1024;
+    uintmax_t offset = sz > kWindow ? sz - kWindow : 0;
+    if (offset > 0) f.seekg((std::streamoff)offset);
+    std::string raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (offset > 0) {
+        size_t nl = raw.find('\n');
+        raw = nl == std::string::npos ? std::string() : raw.substr(nl + 1);
+    }
+    return filter_safe_log_lines(raw, max_lines);
+}
+
+std::string format_diagnostics_report(const std::string &version, uint32_t abi, const std::vector<std::string> &driver_lines, const std::string &log_tail)
+{
+    std::ostringstream out;
+    out << "Db Pro diagnostics version=" << safe_module(version) << " abi=" << abi << "\n";
+    size_t n = 0;
+    for (auto line : driver_lines) {
+        if (n >= 16) break;
+        for (char &c : line) if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+        if (line.size() > 200) line.resize(200);
+        std::string low = lower_ascii(line);
+        if (line.empty() || low.find("password") != std::string::npos || low.find("select") != std::string::npos) continue;
+        out << "driver: " << line << "\n";
+        ++n;
+    }
+    std::string tail = filter_safe_log_lines(log_tail, 50);
+    out << "--- recent crash/caught log ---\n" << tail;
+    if (!tail.empty()) out << "\n";
+    return out.str();
 }
 
 } // namespace dbp::diagnostics

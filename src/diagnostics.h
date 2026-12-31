@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace dbp::diagnostics {
 
@@ -52,5 +53,11 @@ void record_caught_exception(const std::string &site, const std::string &type_na
 
 // Appends one short lifecycle/breadcrumb line (tag sanitised, no user data) to crashes.log.
 void record_event(const std::string &tag) noexcept;
+
+// Allowlist-filtered excerpt of crashes.log for the user-triggered diagnostic report. Never includes SQL or passwords.
+std::string read_caught_log_tail(size_t max_lines = 40);
+
+// Formats a privacy-safe diagnostic summary; both driver_lines and log_tail pass strict token filtering.
+std::string format_diagnostics_report(const std::string &version, uint32_t abi, const std::vector<std::string> &driver_lines, const std::string &log_tail);
 
 } // namespace dbp::diagnostics
