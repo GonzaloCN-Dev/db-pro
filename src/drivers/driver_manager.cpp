@@ -349,6 +349,7 @@ std::unique_ptr<Connector> connect(const Profile &p, const std::string &password
     cp.tls = p.tls ? 1 : 0;
     cp.trust_server_cert = p.trust_server_cert ? 1 : 0;
     cp.read_only = p.read_only ? 1 : 0;
+    cp.connect_timeout = p.connect_timeout > 0 ? p.connect_timeout : 10;
     int kind = (int)ErrKind::Other;
     char err[1024] = {};
     void *obj = fn(p.engine.c_str(), &cp, &kind, err, sizeof err);

@@ -31,7 +31,8 @@ static json to_json(const Profile &p)
 {
     return { { "id", p.id }, { "name", p.name }, { "engine", p.engine }, { "host", p.host }, { "port", p.port },
              { "database", p.database }, { "user", p.user }, { "path", p.path }, { "env", p.env },
-             { "read_only", p.read_only }, { "tls", p.tls }, { "trust_server_cert", p.trust_server_cert } };
+             { "read_only", p.read_only }, { "tls", p.tls }, { "trust_server_cert", p.trust_server_cert },
+             { "connect_timeout", p.connect_timeout } };
 }
 
 static Profile from_json(const json &j)
@@ -49,6 +50,7 @@ static Profile from_json(const json &j)
     p.read_only = j.value("read_only", false);
     p.tls = j.value("tls", true);
     p.trust_server_cert = j.value("trust_server_cert", false);
+    p.connect_timeout = std::clamp(j.value("connect_timeout", 10), 1, 120);
     return p;
 }
 

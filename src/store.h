@@ -23,6 +23,7 @@ struct Profile {
     bool read_only = false;
     bool tls = true;
     bool trust_server_cert = false; // explicit opt-in, never default
+    int connect_timeout = 10;       // seconds to establish a network connection, 1..120
 };
 
 struct Settings {

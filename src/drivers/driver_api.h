@@ -7,7 +7,8 @@
 #include <cstddef>
 
 // 2 -> 3: CancelToken gained cv_/running_/clearing_ members and inline layout changed (it crosses DLL boundaries).
-#define DBPRO_DRIVER_ABI 3
+// 3 -> 4: DbproConnectParams gained connect_timeout.
+#define DBPRO_DRIVER_ABI 4
 
 #ifdef _WIN32
 #define DBPRO_EXPORT extern "C" __declspec(dllexport)
@@ -25,6 +26,7 @@ struct DbproConnectParams {
     int tls;
     int trust_server_cert;
     int read_only;
+    int connect_timeout;
 };
 
 extern "C" {
