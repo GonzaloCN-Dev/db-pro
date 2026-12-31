@@ -1,6 +1,7 @@
 # Changelog
 
-## Sin publicar
+## 0.2.9
+- Versión subida de 0.2.8 a **0.2.9** y `DBPRO_DRIVER_ABI` de 2 a **3**: la distribución en memoria de `CancelToken` cambia y cruza la frontera entre el EXE y las DLL de drivers. Impide que un EXE 0.2.9 cargue DLL de drivers antiguas etiquetadas también como 0.2.8. Las DLL de drivers de esta versión deben usarse junto al EXE de esta versión.
 - Corrección del cierre de golpe sin diálogo tras conectar: las excepciones C++ que salían de callbacks de Slint (`on_*`), temporizadores o `post()` cruzaban al código Rust de Slint y terminaban el proceso al instante (reproducido con salida `0xE06D7363`, sin diálogo). Todos esos límites pasan ahora por un escudo `slint_safe` que registra solo la etiqueta del punto y el tipo de excepción, nunca el mensaje del servidor, SQL ni credenciales.
 - Se impide publicar tareas en el bucle de eventos de Slint después de que se haya cerrado (`post` protegido con bandera atómica), y las excepciones no previstas de hilos de trabajo ya no se descartan en silencio.
 - Carrera de cancelación resuelta en `CancelToken`: `clear_hook` espera a que termine cualquier hook en curso y los hooks no se ejecutan concurrentemente. `Deadline` une su hilo en el destructor en lugar de dejar hilos separados reteniendo el token. Esto elimina riesgos de uso tras liberación sobre handles de SQLite y DuckDB.

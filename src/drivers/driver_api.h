@@ -6,7 +6,8 @@
 
 #include <cstddef>
 
-#define DBPRO_DRIVER_ABI 2
+// 2 -> 3: CancelToken gained cv_/running_/clearing_ members and inline layout changed (it crosses DLL boundaries).
+#define DBPRO_DRIVER_ABI 3
 
 #ifdef _WIN32
 #define DBPRO_EXPORT extern "C" __declspec(dllexport)

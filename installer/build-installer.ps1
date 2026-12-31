@@ -11,8 +11,10 @@ $version = $Matches[1]
 $exe = Join-Path $root "build\DbPro.exe"
 $dll = Join-Path $root "build\slint_cpp.dll"
 foreach ($f in @($exe, $dll)) { if (-not (Test-Path $f)) { throw "Missing: $f (build first)" } }
-$crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio\*\Community\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory |
-    Where-Object { $_.FullName -notmatch "debug" } | Sort-Object FullName | Select-Object -Last 1
+# Works with VS Community/Professional/Enterprise and with BuildTools (32-bit Program Files path on x64 Windows).
+$crt = Get-ChildItem "C:\Program Files\Microsoft Visual Studio", "C:\Program Files (x86)\Microsoft Visual Studio" -Recurse -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -like "*\x64\Microsoft.VC*.CRT" -and $_.Name -match '^Microsoft\.VC\d+\.CRT$' -and $_.FullName -notmatch "debug|onecore" } |
+    Sort-Object FullName | Select-Object -Last 1
 if (-not $crt) { throw "Visual C++ redistributable folder not found" }
 
 Remove-Item $payload -Recurse -Force -ErrorAction SilentlyContinue

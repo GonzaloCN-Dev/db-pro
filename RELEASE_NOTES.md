@@ -1,3 +1,25 @@
+# Db Pro 0.2.9
+
+## Qué corrige
+
+- **Cierre de golpe sin aviso tras conectar:** se encontró y reprodujo la causa — una excepción C++ que salía de un callback de Slint (`on_*`), un temporizador o un resultado en segundo plano (`post()`) cruzaba al código Rust de Slint y terminaba el proceso al instante (código de salida `0xE06D7363`, sin diálogo). Todos esos puntos están ahora protegidos por un escudo (`slint_safe`) que registra únicamente la ubicación lógica del punto y el tipo de excepción en `logs\crashes.log`, sin mensajes del servidor, SQL ni contraseñas, y permite seguir trabajando.
+- **Cancelación y cambio de página más seguros:** se corrige una condición de carrera por la que un hook de cancelación podía ejecutarse sobre un handle ya cerrado (SQLite/DuckDB). Además Cancelar ya no se queda esperando detrás de un cancel lento de red ni lanza un segundo cancel duplicado.
+- **Cierres y aperturas más limpios:** no se publican resultados en la interfaz una vez cerrado el bucle de eventos; la app espera a los hilos en curso incluso ante una excepción inesperada; cerrar conexiones ya no puede congelar la ventana.
+- **Protección de índices y conexiones cerradas:** límites verificados en cuadrícula y monitor; usar un conector ya cerrado devuelve error de conexión (facilita la reconexión automática) en lugar de fallar dentro de la librería cliente.
+- **Instancia única y diagnóstico:** abrir Db Pro una segunda vez trae la ventana existente al primer plano de forma más fiable. `crashes.log` ya no descarta los eventos posteriores al primero, rota al superar 512 KiB y anota también las salidas limpias.
+- **Textos corregidos:** se arreglan caracteres corruptos visibles (`Español` en el selector de idioma, puntos suspensivos `…`, rayas `—` y separadores `·`/`×`).
+- **Drivers compatibles incluidos:** el instalador incluye los 5 drivers compilados para 0.2.9. Los drivers antiguos 0.2.8 se rechazan limpiamente porque `CancelToken` cambió de estructura interna (`DBPRO_DRIVER_ABI` pasa a 3). El driver de SQL Server sigue siendo experimental por no haber servidor SQL Server de prueba.
+
+## Verificación
+
+- **128 pruebas unitarias, 0 fallidas** (incluye carga y verificación SHA-256 del DLL real de MySQL).
+- **DuckDB 1.5.6 integración local: 91/91** sobre archivo temporal desechable.
+- **10 escenarios de autotest visual**, incluido el nuevo `stability` que lanza excepciones reales dentro del bucle de eventos de Slint y exige que la aplicación sobreviva, registre el fallo y cierre limpiamente.
+- Revisión de concurrencia independiente aplicada.
+- **Pendiente / sin verificar:** no hay servidor SQL Server para probar SQL Server contra uno real en esta pasada. El instalador sigue **sin firma Authenticode** (Windows puede mostrar el aviso de SmartScreen al ejecutarlo desde fuera del actualizador).
+
+---
+
 # Db Pro 0.2.8
 
 ## Mejoras
