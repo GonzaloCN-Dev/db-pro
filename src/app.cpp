@@ -334,8 +334,12 @@ private:
         if (condition == "ac-closed") return !B().get_ac_open();
         if (number_after("ac-sel=", expected)) return B().get_ac_sel() == expected && ac_sel_ == expected;
         if (number_after("ac-count=", expected)) return (int)ac_items_.size() == expected;
-        if (condition.rfind("ac-first-label=", 0) == 0) return !ac_items_.empty() && ac_items_[0].label == condition.substr(14);
-        if (condition.rfind("ac-text-is=", 0) == 0) return U(B().get_sql_text()) == condition.substr(11);
+        if (condition.rfind("ac-first-label=", 0) == 0) return !ac_items_.empty() && ac_items_[0].label == condition.substr(15);
+        if (condition.rfind("ac-text-is=", 0) == 0) {
+            std::string want = condition.substr(11);
+            for (char &ch : want) if (ch == '~') ch = ' ';
+            return U(B().get_sql_text()) == want;
+        }
         if (condition == "copyright-visible") return U(B().get_app_copyright()) == brand::kCopyright;
         if (condition == "dirty") {
             if (!changes_.empty()) return true;

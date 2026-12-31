@@ -90,10 +90,12 @@ std::vector<SqlCompletion> sql_completions(const std::vector<std::string> &table
     };
 
     for (const auto &t : tables) {
+        if (!clean_name(t) || t.size() > 200) continue;
         if (bare_ident(t) && !keyword_set().count(lower(t))) add(t, t, "table", 0);
         else add(t, quote_ident(dialect, t), "table", 0);
     }
     for (const auto &c : columns) {
+        if (!clean_name(c) || c.size() > 200) continue;
         if (bare_ident(c) && !keyword_set().count(lower(c))) add(c, c, "column", 1);
         else add(c, quote_ident(dialect, c), "column", 1);
     }

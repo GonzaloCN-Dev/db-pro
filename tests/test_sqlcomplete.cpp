@@ -60,3 +60,18 @@ TEST(sql_completions_functions_limit_and_nosql_mode)
     auto mongo_fn = sql_completions({}, {}, "cou", Dialect::Sqlite, false);
     CHECK(mongo_fn.empty());
 }
+
+TEST(sql_completions_skips_empty_and_invalid_names_without_throwing)
+{
+    auto items = sql_completions({ "", std::string(300, 'x'), "ok_table", std::string("bad\0name", 8) },
+                                 { "", "ok_col" }, "", Dialect::Postgres);
+    CHECK(!items.empty());
+    bool has_ok_table = false, has_ok_col = false;
+    for (const auto &it : items) {
+        CHECK(!it.label.empty());
+        if (it.label == "ok_table") has_ok_table = true;
+        if (it.label == "ok_col") has_ok_col = true;
+    }
+    CHECK(has_ok_table);
+    CHECK(has_ok_col);
+}

@@ -1,0 +1,35 @@
+# SQL autocomplete: open from toolbar, arrow keys, type prefix filter, Enter inserts at cursor, Escape closes without editing.
+size 1360 800
+wait 400
+click 100 146
+wait-for connected 8000
+click 100 174
+wait-for table-open 8000
+click 244 24
+wait 300
+click 700 200
+type SELECT x
+key backspace
+click 728 101
+wait 250
+assert ac-open
+shot ac-open
+key down
+assert ac-sel=1
+type country
+wait 250
+assert ac-first-label=country
+assert ac-sel=0
+key enter
+wait 300
+assert ac-closed
+assert ac-text-is=SELECT~country
+shot ac-inserted
+click 728 101
+wait 200
+assert ac-open
+key esc
+wait 200
+assert ac-closed
+assert ac-text-is=SELECT~country
+quit
