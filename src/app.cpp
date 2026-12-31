@@ -490,6 +490,7 @@ private:
         b.on_open_data_dir(slint_safe("b.on_open_data_dir", [this] { platform::open_folder(platform::data_dir()); }));
         b.on_open_drivers_dir(slint_safe("b.on_open_drivers_dir", [this] { platform::open_folder(drivers::user_drivers_dir()); }));
         b.on_open_logs_dir(slint_safe("b.on_open_logs_dir", [this] { platform::open_folder(platform::data_dir() + "\\logs"); }));
+        b.on_settings_update_drivers(slint_safe("b.on_settings_update_drivers", [this] { start_update_outdated_drivers(); }));
 
         // tabs and monitor
         b.on_tab_clicked(slint_safe("b.on_tab_clicked", [this](int i) { switch_tab(i); }));
@@ -665,6 +666,42 @@ private:
         }
         B().set_cd_driver(code);
         B().set_cd_driver_text(S(text));
+    }
+
+    void start_update_outdated_drivers()
+    {
+        if (B().get_drivers_update_busy()) return;
+        B().set_drivers_update_busy(true);
+        set_status(tr("drv.checking"));
+        spawn([this] {
+            std::vector<std::string> ids = drivers::outdated_user_driver_ids();
+            int ok_n = 0, fail_n = 0;
+            std::string fail_detail;
+            for (const auto &id : ids) {
+                Clock::time_point last = Clock::now() - std::chrono::seconds(2);
+                auto prog = [this, &last](const std::string &m) {
+                    auto now = Clock::now();
+                    if (now - last < std::chrono::milliseconds(500)) return;
+                    last = now;
+                    post([this, m] { set_status(m); });
+                };
+                std::string err;
+                bool ok = drivers::install_for_engine(id, prog, nullptr, err);
+                if (ok) ++ok_n;
+                else { ++fail_n; fail_detail += (fail_detail.empty() ? "" : "\n") + id + ": " + err; }
+            }
+            post([this, ok_n, fail_n, fail_detail] {
+                B().set_drivers_update_busy(false);
+                refresh_engines();
+                if (fail_n == 0 && ok_n == 0) {
+                    set_status(tr("drv.nothing-to-update"));
+                    return;
+                }
+                std::string sum = trf("drv.updated-summary", { std::to_string(ok_n), std::to_string(fail_n) });
+                set_status(sum);
+                if (fail_n > 0) notify(tr("drv.update-stale"), fail_detail);
+            });
+        });
     }
 
     void install_driver()
@@ -3352,7 +3389,8 @@ private:
     std::string hist_needle_, sql_last_text_;
     std::shared_ptr<slint::VectorModel<HistoryUi>> hist_model_ = std::make_shared<slint::VectorModel<HistoryUi>>();
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
-    std::shared_ptr<std::atomic<bool>> loop_on_ = std::make_shared<std::atomic<bool>>(false);
+    // Starts true so constructor-spawned workers can post before ui_->run() (Slint supports queuing early).
+    std::shared_ptr<std::atomic<bool>> loop_on_ = std::make_shared<std::atomic<bool>>(true);
     std::mutex post_mtx_; // serialises post() enqueue vs loop_on_ = false on event-loop exit
     std::atomic<int> workers_ { 0 };
 

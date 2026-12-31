@@ -45,6 +45,10 @@ bool install_for_engine(const std::string &engine, const ProgressFn &progress, c
 // Per-user folder for downloaded drivers (%APPDATA%\DbPro\drivers, or DBPRO_DATA_DIR\drivers).
 std::string user_drivers_dir();
 
+// Canonical engine/driver ids whose DLL is present in the user folder but fails status check
+// (Incompatible: version/ABI mismatch, bad checksum or unloadable file). Never includes Missing or Ready drivers.
+std::vector<std::string> outdated_user_driver_ids();
+
 // Tests only: unloads every driver. Never call while a connector created by a driver is alive.
 void unload_all_for_tests();
 

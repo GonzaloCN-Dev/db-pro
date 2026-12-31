@@ -58,6 +58,8 @@ export global Backend {
     callback start-update();
     callback open-data-dir();
     callback open-drivers-dir();
+    in property <bool> drivers-update-busy: false;
+    callback settings-update-drivers();
     callback open-logs-dir();
     in property <int> settings-page-size-index: 1;
     callback settings-page-size(int);

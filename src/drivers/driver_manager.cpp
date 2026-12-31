@@ -294,6 +294,18 @@ void unload_all_for_tests()
 
 std::string user_drivers_dir() { return platform::narrow(user_dir().wstring()); }
 
+std::vector<std::string> outdated_user_driver_ids()
+{
+    std::vector<std::string> out;
+    static const char *ids[] = { "mysql", "postgres", "mssql", "mongodb", "duckdb" };
+    for (const char *id : ids) {
+        std::error_code ec;
+        if (!fs::is_regular_file(user_dir() / (std::string("dbpro_driver_") + id + ".dll"), ec)) continue;
+        if (status_for_engine(id).state == State::Incompatible) out.push_back(id);
+    }
+    return out;
+}
+
 // ------------------------------------------------------------------ public API
 Status status_for_engine(const std::string &engine)
 {

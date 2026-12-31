@@ -671,6 +671,13 @@ export component SettingsDialog inherits Modal {
                 kind: "primary";
                 clicked => { Backend.start-update(); }
             }
+            Btn {
+                text: Backend.drivers-update-busy ? "…" : Backend.t("drv.update-stale-short");
+                kind: "ghost";
+                compact: true;
+                enabled: !Backend.drivers-update-busy;
+                clicked => { Backend.settings-update-drivers(); }
+            }
         }
     }
     Sep { }
