@@ -8,6 +8,35 @@
 
 #include "store.h"
 #include "core/core.h"
+#include "drivers/driver_manager.h"
+#include "drivers/driver_api.h"
+
+static void set_env_w(const wchar_t *k, const std::wstring &v)
+{
+    if (v.empty()) SetEnvironmentVariableW(k, nullptr);
+    else SetEnvironmentVariableW(k, v.c_str());
+}
+
+struct EnvPairGuard {
+    std::wstring a_name, b_name, a_old, b_old;
+    bool a_had = false, b_had = false;
+    EnvPairGuard(const wchar_t *an, const std::wstring &av, const wchar_t *bn, const std::wstring &bv)
+        : a_name(an), b_name(bn)
+    {
+        wchar_t buf[MAX_PATH * 2] = {};
+        DWORD n = GetEnvironmentVariableW(an, buf, (DWORD)(sizeof buf / sizeof(buf[0])));
+        if (n) { a_had = true; a_old.assign(buf, n); }
+        n = GetEnvironmentVariableW(bn, buf, (DWORD)(sizeof buf / sizeof(buf[0])));
+        if (n) { b_had = true; b_old.assign(buf, n); }
+        set_env_w(an, av);
+        set_env_w(bn, bv);
+    }
+    ~EnvPairGuard()
+    {
+        set_env_w(a_name.c_str(), a_had ? a_old : std::wstring());
+        set_env_w(b_name.c_str(), b_had ? b_old : std::wstring());
+    }
+};
 
 using namespace dbp;
 namespace fs = std::filesystem;
@@ -67,4 +96,39 @@ TEST(mongo_connect_timeout_opts_clamps_and_formats)
     CHECK_EQ(mongo_connect_timeout_opts(10), std::string("connectTimeoutMS=10000&serverSelectionTimeoutMS=10000"));
     CHECK_EQ(mongo_connect_timeout_opts(0), std::string("connectTimeoutMS=1000&serverSelectionTimeoutMS=1000"));
     CHECK_EQ(mongo_connect_timeout_opts(500), std::string("connectTimeoutMS=120000&serverSelectionTimeoutMS=120000"));
+}
+
+TEST(outdated_user_driver_ids_detects_only_present_incompatible_user_drivers)
+{
+    namespace fs = std::filesystem;
+    fs::path shipped = fs::path(DBPRO_TEST_DRIVERS_DIR);
+    fs::path empty_shipped = fresh_rel_dir("outdated_shipped");
+    fs::path data = fresh_rel_dir("outdated_data");
+    EnvPairGuard env(L"DBPRO_DRIVERS_DIR", empty_shipped.wstring(), L"DBPRO_DATA_DIR", data.wstring());
+
+    // Empty user driver folder: nothing to update.
+    CHECK(drivers::outdated_user_driver_ids().empty());
+
+    // Fake mysql DLL in user dir, with recorded checksum matching the fake bytes -> fails LoadLibrary -> Incompatible.
+    fs::create_directories(data / "drivers");
+    std::string bytes = "MZ-not-a-real-driver-binary";
+    {
+        std::ofstream o(data / "drivers" / "dbpro_driver_mysql.dll", std::ios::binary | std::ios::trunc);
+        o.write(bytes.data(), (std::streamsize)bytes.size());
+    }
+    std::string hex = drivers::sha256_hex(bytes);
+    {
+        std::ofstream o(data / "drivers" / "installed.json");
+        o << "{\"files\":{\"dbpro_driver_mysql.dll\":\"" << hex << "\"}}";
+    }
+    auto ids = drivers::outdated_user_driver_ids();
+    CHECK_EQ(ids.size(), size_t(1));
+    CHECK_EQ(ids[0], std::string("mysql"));
+    // postgres has no file at all (Missing, not Incompatible) -> not in list.
+    CHECK(std::find(ids.begin(), ids.end(), std::string("postgres")) == ids.end());
+
+    std::error_code ec;
+    fs::remove_all(empty_shipped, ec);
+    // Restore real driver env dir before removing data so later tests load from real shipped dir again.
+    drivers::unload_all_for_tests();
 }

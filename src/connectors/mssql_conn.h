@@ -16,6 +16,7 @@ struct MsSqlParams {
     bool tls = true;                // Encrypt=yes, certificate validated
     bool trust_server_cert = false; // explicit opt-in: TrustServerCertificate=yes
     bool read_only = false;
+    int connect_timeout = 10; // seconds
 };
 
 // SQL Server and Azure SQL through "ODBC Driver 18 for SQL Server". Throws DbError(Connection) on failure.

@@ -33,6 +33,7 @@ DBPRO_EXPORT void *dbpro_driver_connect(const char *, const DbproConnectParams *
         m.tls = p->tls != 0;
         m.trust_server_cert = p->trust_server_cert != 0;
         m.read_only = p->read_only != 0;
+        m.connect_timeout = p->connect_timeout > 0 ? p->connect_timeout : 10;
         return dbp::connect_mongodb(m).release();
     } catch (const dbp::DbError &e) {
         return fail((int)e.kind, e.what());

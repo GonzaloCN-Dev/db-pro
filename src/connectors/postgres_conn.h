@@ -16,6 +16,7 @@ struct PgParams {
     bool tls = true;      // TLS required and the certificate validated
     bool trust_server_cert = false; // explicit opt-in: TLS without certificate validation
     bool read_only = false;
+    int connect_timeout = 10; // seconds
 };
 
 // PostgreSQL through libpq. Throws DbError(Connection) when the server cannot be reached.

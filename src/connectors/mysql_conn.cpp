@@ -43,12 +43,17 @@ std::string lower(std::string s)
 }
 
 // -------------------------------------------------------------- connection helpers
-MYSQL *open_raw(const MySqlParams &p)
+MYSQL *open_raw(const MySqlParams &p, bool for_cancel = false)
 {
     MYSQL *my = mysql_init(nullptr);
     if (!my) throw DbError(ErrKind::Connection, "cannot initialise the MySQL client library");
-    unsigned timeout = 10;
+    unsigned timeout = (unsigned)std::max(1, std::min(120, p.connect_timeout));
+    if (for_cancel && timeout > 5) timeout = 5;
     mysql_options(my, MYSQL_OPT_CONNECT_TIMEOUT, &timeout);
+    // Bound dead sockets without cutting off legitimate long queries (up to 10 min query timeout).
+    unsigned io_timeout = for_cancel ? 5u : 600u;
+    mysql_options(my, MYSQL_OPT_READ_TIMEOUT, &io_timeout);
+    mysql_options(my, MYSQL_OPT_WRITE_TIMEOUT, &io_timeout);
     mysql_options(my, MYSQL_SET_CHARSET_NAME, "utf8mb4");
     my_bool on = 1, off = 0;
     if (p.tls) {
@@ -810,7 +815,7 @@ private:
     static void kill_with(const MySqlParams &p, unsigned long tid)
     {
         try {
-            MYSQL *k = open_raw(p);
+            MYSQL *k = open_raw(p, true);
             std::string q = "KILL QUERY " + std::to_string(tid);
             mysql_query(k, q.c_str());
             mysql_close(k);

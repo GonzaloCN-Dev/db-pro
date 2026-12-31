@@ -721,6 +721,7 @@ private:
             B().set_cd_file_based(is_file_engine(p.engine));
             B().set_cd_host(S(p.host));
             B().set_cd_port(S(p.port ? std::to_string(p.port) : ""));
+            B().set_cd_connect_timeout(S(std::to_string(std::clamp(p.connect_timeout, 1, 120))));
             B().set_cd_database(S(p.database));
             B().set_cd_user(S(p.user));
             B().set_cd_password(S(""));
@@ -736,6 +737,7 @@ private:
             B().set_cd_file_based(true);
             B().set_cd_host(S("localhost"));
             B().set_cd_port(S(""));
+            B().set_cd_connect_timeout(S("10"));
             B().set_cd_database(S(""));
             B().set_cd_user(S(""));
             B().set_cd_password(S(""));
@@ -778,6 +780,13 @@ private:
                 long n = std::strtol(port.c_str(), &end, 10);
                 if (*end || n < 1 || n > 65535) return tr("conn.bad-port");
                 p.port = (int)n;
+            }
+            std::string cto = U(B().get_cd_connect_timeout());
+            {
+                char *end = nullptr;
+                long n = std::strtol(cto.c_str(), &end, 10);
+                if (cto.empty() || *end || n < 1 || n > 120) return tr("conn.bad-timeout");
+                p.connect_timeout = (int)n;
             }
             p.database = U(B().get_cd_database());
             p.user = U(B().get_cd_user());

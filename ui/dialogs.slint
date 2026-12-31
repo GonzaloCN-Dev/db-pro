@@ -151,6 +151,12 @@ export component ConnectionDialog inherits Modal {
                     FieldLabel { text: Backend.t("conn.port"); }
                     TextField { value: Backend.cd-port; edited(t) => { Backend.cd-port = t; } }
                 }
+                VerticalLayout {
+                    spacing: 4px;
+                    horizontal-stretch: 2;
+                    FieldLabel { text: Backend.t("conn.connect-timeout"); }
+                    TextField { value: Backend.cd-connect-timeout; edited(t) => { Backend.cd-connect-timeout = t; } }
+                }
             }
             HorizontalLayout {
                 spacing: 10px;

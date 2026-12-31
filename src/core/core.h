@@ -39,6 +39,15 @@ inline int reconnect_delay_seconds(int attempt)
 // Only connection-level failures justify reconnecting; query, conflict and validation errors never do.
 inline bool is_connection_lost(ErrKind k) { return k == ErrKind::Connection; }
 
+// MongoDB URI options for connect and server-selection timeout (seconds clamped to 1..120).
+inline std::string mongo_connect_timeout_opts(int seconds)
+{
+    if (seconds < 1) seconds = 1;
+    if (seconds > 120) seconds = 120;
+    std::string ms = std::to_string(seconds * 1000);
+    return "connectTimeoutMS=" + ms + "&serverSelectionTimeoutMS=" + ms;
+}
+
 // ---------------------------------------------------------------- cancellation
 // A token is shared between the UI thread and the worker running a query.
 // The connector installs an engine-specific hook (sqlite3_interrupt, PQcancel, ...) while it blocks.

@@ -16,6 +16,7 @@ struct MongoParams {
     bool tls = true;
     bool trust_server_cert = false; // explicit opt-in: tlsAllowInvalidCertificates=true
     bool read_only = false;
+    int connect_timeout = 10; // seconds
 };
 
 // MongoDB through mongo-cxx-driver. Throws DbError(Connection) on failure.

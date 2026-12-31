@@ -1147,7 +1147,7 @@ private:
         std::string u = scheme;
         if (!p_.user.empty()) u += url_encode(p_.user) + ":" + url_encode(p_.password) + "@";
         u += host + "/";
-        u += "?appName=Db%20Pro&serverSelectionTimeoutMS=8000&connectTimeoutMS=8000";
+        u += "?appName=Db%20Pro&" + mongo_connect_timeout_opts(p_.connect_timeout);
         u += p_.tls ? "&tls=true" : "&tls=false";
         if (p_.tls && p_.trust_server_cert) u += "&tlsAllowInvalidCertificates=true";
         if (!p_.user.empty()) u += "&authSource=admin";

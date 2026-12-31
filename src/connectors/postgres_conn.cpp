@@ -716,11 +716,12 @@ private:
     PGconn *open_raw(const std::string &db)
     {
         std::string port = std::to_string(p_.port ? p_.port : 5432);
+        std::string ct = std::to_string(std::max(1, std::min(120, p_.connect_timeout)));
         std::string opts = "-c datestyle=ISO,MDY -c bytea_output=hex -c client_min_messages=warning";
         if (p_.read_only) opts += " -c default_transaction_read_only=on";
         const char *sslmode = !p_.tls ? "prefer" : (p_.trust_server_cert ? "require" : "verify-full");
-        std::vector<const char *> keys { "host", "port", "dbname", "user", "password", "sslmode", "connect_timeout", "client_encoding", "application_name", "options" };
-        std::vector<const char *> vals { p_.host.c_str(), port.c_str(), db.c_str(), p_.user.c_str(), p_.password.c_str(), sslmode, "10", "UTF8", "Db Pro", opts.c_str() };
+        std::vector<const char *> keys { "host", "port", "dbname", "user", "password", "sslmode", "connect_timeout", "tcp_user_timeout", "client_encoding", "application_name", "options" };
+        std::vector<const char *> vals { p_.host.c_str(), port.c_str(), db.c_str(), p_.user.c_str(), p_.password.c_str(), sslmode, ct.c_str(), "60000", "UTF8", "Db Pro", opts.c_str() };
         std::string rootcert = "system";
         if (p_.tls && !p_.trust_server_cert) {
             keys.push_back("sslrootcert");

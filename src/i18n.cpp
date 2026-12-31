@@ -130,6 +130,8 @@ const Entry kTable[] = {
     { "conn.need-path", "Choose a database file.", "Elige un archivo de base de datos." },
     { "conn.need-host", "Enter the server address.", "Escribe la dirección del servidor." },
     { "conn.bad-port", "The port must be a number between 1 and 65535.", "El puerto debe ser un número entre 1 y 65535." },
+    { "conn.connect-timeout", "Connect timeout (s)", "Timeout de conexión (s)" },
+    { "conn.bad-timeout", "Connect timeout must be a number between 1 and 120 seconds.", "El tiempo límite de conexión debe ser un número entre 1 y 120 segundos." },
     { "conn.engine-unavailable", "This engine is not available in this build yet.", "Este motor aún no está disponible en esta versión." },
     { "conn.file-missing", "That file does not exist.", "Ese archivo no existe." },
     { "engine.soon", " (not available yet)", " (aún no disponible)" },

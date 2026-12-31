@@ -905,7 +905,7 @@ private:
             drop();
             throw DbError(ErrKind::Connection, "cannot allocate an ODBC connection");
         }
-        SQLSetConnectAttr(dbc_, SQL_ATTR_LOGIN_TIMEOUT, (SQLPOINTER)10, 0);
+        SQLSetConnectAttr(dbc_, SQL_ATTR_LOGIN_TIMEOUT, (SQLPOINTER)(intptr_t)std::max(1, std::min(120, p_.connect_timeout)), 0);
         std::wstring w = platform::widen(cs);
         SQLWCHAR out[1024];
         SQLSMALLINT outlen = 0;
