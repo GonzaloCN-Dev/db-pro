@@ -24,6 +24,7 @@ export global Backend {
     callback about();
     in-out property <bool> about-open: false;
     in property <string> about-version: "";
+    in property <string> about-notes: "";
     in property <string> about-copyright: "";
     in property <string> about-repository: "";
     callback open-repository();
@@ -61,6 +62,7 @@ export global Backend {
     in property <bool> drivers-update-busy: false;
     callback settings-update-drivers();
     callback copy-diagnostics();
+    callback sql-error-action();
     callback open-logs-dir();
     in property <int> settings-page-size-index: 1;
     callback settings-page-size(int);
@@ -200,6 +202,8 @@ export global Backend {
     in property <string> sql-message: "";
     in property <bool> sql-running: false;
     in property <bool> sql-error: false;
+    in property <bool> sql-can-action: false;
+    in property <string> sql-action-text: "";
     in property <[TabUi]> sql-tabs;
     callback sql-tab-clicked(int);
     callback sql-tab-close(int);

@@ -450,7 +450,9 @@ component SqlView inherits Rectangle {
                     color: Backend.sql-error ? Theme.danger : Theme.text-dim;
                     vertical-alignment: center;
                     overflow: elide;
+                    horizontal-stretch: 1;
                 }
+                if Backend.sql-can-action: Btn { text: Backend.sql-action-text; kind: "ghost"; compact: true; clicked => { Backend.sql-error-action(); } }
             }
         }
         ResultGrid {

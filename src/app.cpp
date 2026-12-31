@@ -19,7 +19,10 @@
 #include "connectors/factory.h"
 #include "core/brand.h"
 #include "core/engines.h"
+#include "core/erraction.h"
 #include "core/changes.h"
+#include "release_notes.h"
+#include "release_notes_data.h"
 #include "core/exporter.h"
 #include "core/filtertext.h"
 #include "core/sqlsafety.h"
@@ -324,6 +327,7 @@ private:
         if (condition == "table-open") return table_open_;
         if (condition == "settings-open") return B().get_settings_open();
         if (condition == "about-open") return B().get_about_open();
+        if (condition == "about-notes-present") return !U(B().get_about_notes()).empty();
         if (condition == "copyright-visible") return U(B().get_app_copyright()) == brand::kCopyright;
         if (condition == "dirty") {
             if (!changes_.empty()) return true;
@@ -444,6 +448,41 @@ private:
     }
     bool is_prod() const { return connected_ && profile_.env == (int)Env::Production; }
 
+    void show_db_error(const std::string &title, ErrKind kind, const std::string &raw, ErrContext ctx)
+    {
+        ErrAdvice adv = err_advice(kind, ctx);
+        if (adv.action == ErrAction::None) {
+            confirm(title, tr(adv.hint_key), raw, tr("ok"), "", false, false, nullptr, true);
+            return;
+        }
+        confirm(title, tr(adv.hint_key), raw, tr(adv.action_label_key), "", false, false, [this, a = adv.action](int r) {
+            if (r == 1) run_err_action(a);
+        }, false);
+    }
+
+    void run_err_action(ErrAction a)
+    {
+        switch (a) {
+        case ErrAction::Reconnect:
+            if (!profile_.engine.empty()) {
+                Profile p = profile_;
+                guard_all([this, p] { connect(p); });
+            }
+            break;
+        case ErrAction::RetryLoad:
+            guard([this] { load_page(false); });
+            break;
+        case ErrAction::ReloadAfterConflict:
+            guard([this] { load_page(true); });
+            break;
+        case ErrAction::IncreaseTimeout:
+            open_settings();
+            break;
+        case ErrAction::None:
+            break;
+        }
+    }
+
     // ------------------------------------------------------------------ wiring
     void wire()
     {
@@ -493,6 +532,7 @@ private:
         b.on_open_logs_dir(slint_safe("b.on_open_logs_dir", [this] { platform::open_folder(platform::data_dir() + "\\logs"); }));
         b.on_settings_update_drivers(slint_safe("b.on_settings_update_drivers", [this] { start_update_outdated_drivers(); }));
         b.on_copy_diagnostics(slint_safe("b.on_copy_diagnostics", [this] { copy_diagnostics_report(); }));
+        b.on_sql_error_action(slint_safe("b.on_sql_error_action", [this] { run_err_action(last_sql_err_action_); }));
 
         // tabs and monitor
         b.on_tab_clicked(slint_safe("b.on_tab_clicked", [this](int i) { switch_tab(i); }));
@@ -525,6 +565,7 @@ private:
         b.on_mon_refresh(slint_safe("b.on_mon_refresh", [this] { poll_monitor(true); }));
         b.on_about(slint_safe("b.on_about", [this] {
             B().set_about_version(S(brand::kVersion));
+            B().set_about_notes(S(extract_version_notes(kReleaseNotesText, brand::kVersion)));
             B().set_about_copyright(S(brand::kCopyright));
             B().set_about_repository(S(brand::kRepositoryUrl));
             B().set_about_open(true);
@@ -977,7 +1018,9 @@ private:
                 });
             } catch (const std::exception &e) {
                 std::string m = e.what();
-                post([this, cg, m] {
+                const auto *de = dynamic_cast<const DbError *>(&e);
+                ErrKind kind = de ? de->kind : ErrKind::Connection;
+                post([this, cg, m, kind] {
                     if (cg != conn_gen_) return;
                     connecting_ = false;
                     connecting_id_.clear();
@@ -985,7 +1028,7 @@ private:
                     set_status(trf("status.connect-failed", { m }));
                     set_busy();
                     rebuild_tree();
-                    notify(tr("status.disconnected"), trf("status.connect-failed", { m }));
+                    show_db_error(tr("status.disconnected"), kind, m, ErrContext::Connect);
                 });
             }
         });
@@ -2478,13 +2521,14 @@ private:
                 std::string m = e.what();
                 bool conflict = e.kind == ErrKind::Conflict;
                 bool lost = is_connection_lost(e.kind);
-                post([this, m, conflict, lost, c] {
+                ErrKind kind = e.kind;
+                post([this, m, conflict, lost, kind, c] {
                     saving_ = false;
                     set_busy();
                     std::string msg = conflict ? tr("save.conflict") : trf("save.failed", { m });
                     set_status(msg);
-                    notify(tr("save.confirm-title"), msg);
-                    if (lost) on_connection_lost(c); // changes stay pending; the save is never replayed automatically
+                    if (lost) on_connection_lost(c); // changes stay pending; background auto-reconnect, no modal over it
+                    else show_db_error(tr("save.confirm-title"), kind, msg, ErrContext::Save);
                 });
             } catch (const std::exception &e) {
                 std::string m = e.what();
@@ -3064,6 +3108,8 @@ private:
         auto tok = sql_cancel_;
         B().set_sql_running(true);
         B().set_sql_error(false);
+        B().set_sql_can_action(false);
+        last_sql_err_action_ = ErrAction::None;
         B().set_sql_message(S(tr("sql.running")));
         set_busy();
         auto c = conn_;
@@ -3077,21 +3123,23 @@ private:
                 post([this, cg, out = std::move(out)]() mutable { on_sql_done(cg, std::move(out)); });
             } catch (const DbError &e) {
                 std::string m = e.what();
-                bool cancelled = e.kind == ErrKind::Cancelled;
-                if (tok->timed_out()) m = trf("status.timeout", { std::to_string(limit) }), cancelled = false;
-                bool lost = is_connection_lost(e.kind);
-                post([this, m, cancelled, lost, c] {
-                    sql_failed(cancelled ? tr("status.cancelled") : m);
+                bool timed_out = tok->timed_out();
+                bool cancelled = e.kind == ErrKind::Cancelled && !timed_out;
+                ErrKind kind = timed_out ? ErrKind::Timeout : e.kind;
+                bool lost = is_connection_lost(kind);
+                post([this, m, cancelled, timed_out, limit, lost, c, kind] {
+                    std::string msg = timed_out ? trf("status.timeout", { std::to_string(limit) }) : (cancelled ? tr("status.cancelled") : m);
+                    sql_failed(msg, kind);
                     if (lost) on_connection_lost(c);
                 });
             } catch (const std::exception &e) {
                 std::string m = e.what();
-                post([this, m] { sql_failed(m); });
+                post([this, m] { sql_failed(m, ErrKind::Other); });
             }
         });
     }
 
-    void sql_failed(const std::string &m)
+    void sql_failed(const std::string &m, ErrKind kind)
     {
         sql_running_ = false;
         B().set_sql_running(false);
@@ -3100,6 +3148,10 @@ private:
         if (t && t->id != sql_tabs_[sql_active_].id) { t->msg = m; t->err = true; return; }
         B().set_sql_error(true);
         B().set_sql_message(S(m));
+        ErrAdvice adv = err_advice(kind, ErrContext::Sql);
+        last_sql_err_action_ = adv.action;
+        B().set_sql_can_action(adv.action != ErrAction::None);
+        B().set_sql_action_text(adv.action != ErrAction::None ? S(tr(adv.action_label_key)) : S(""));
     }
 
     void on_sql_done(uint64_t cg, QueryOutput out)
@@ -3468,6 +3520,7 @@ private:
     // performance monitor
     slint::Timer mon_timer_;
     slint::Timer reconnect_timer_;
+    ErrAction last_sql_err_action_ = ErrAction::None;
     bool reconnecting_ = false;
     int reconnect_attempt_ = 0;
     bool mon_busy_ = false, mon_paused_ = false, mon_have_ = false;

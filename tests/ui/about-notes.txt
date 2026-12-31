@@ -1,0 +1,12 @@
+# About dialog shows embedded release notes and expands the release-notes panel cleanly.
+size 1360 800
+wait 400
+click 1295 24
+wait 300
+assert about-open
+assert about-notes-present
+shot about-notes
+click 743 501
+wait 250
+shot about-notes-expanded
+quit

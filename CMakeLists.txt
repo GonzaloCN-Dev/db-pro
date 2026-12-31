@@ -26,6 +26,7 @@ add_library(dbpro_core STATIC
     src/core/activity_view.cpp
     src/core/copyformat.cpp
     src/core/paste.cpp
+    src/core/erraction.cpp
     src/store.cpp
     src/query_history.cpp
     src/column_layouts.cpp
@@ -91,7 +92,7 @@ foreach(drv ${DBPRO_ALL_DRIVER_TARGETS})
 endforeach()
 
 enable_testing()
-add_executable(dbpro_tests tests/test_main.cpp tests/test_sqlgen.cpp tests/test_sqlite.cpp tests/test_changes.cpp tests/test_export_store.cpp tests/test_sqlsafety.cpp tests/test_drivers.cpp tests/test_engines.cpp tests/test_updater.cpp tests/test_diagnostics.cpp tests/test_activity_view.cpp tests/test_query_history.cpp tests/test_column_layouts.cpp tests/test_copyformat.cpp tests/test_paste.cpp tests/test_saved_filters.cpp tests/test_stability.cpp tests/test_reliability.cpp)
+add_executable(dbpro_tests tests/test_main.cpp tests/test_sqlgen.cpp tests/test_sqlite.cpp tests/test_changes.cpp tests/test_export_store.cpp tests/test_sqlsafety.cpp tests/test_drivers.cpp tests/test_engines.cpp tests/test_updater.cpp tests/test_diagnostics.cpp tests/test_activity_view.cpp tests/test_query_history.cpp tests/test_column_layouts.cpp tests/test_copyformat.cpp tests/test_paste.cpp tests/test_saved_filters.cpp tests/test_stability.cpp tests/test_reliability.cpp tests/test_erraction.cpp)
 target_link_libraries(dbpro_tests PRIVATE dbpro_core)
 target_compile_definitions(dbpro_tests PRIVATE DBPRO_TEST_DRIVERS_DIR="${DBPRO_DRIVER_OUTPUT_DIR}")
 add_dependencies(dbpro_tests dbpro_drivers)
@@ -138,6 +139,10 @@ if(DBPRO_BUILD_APP)
     endif()
 
     configure_file(resources/app.rc.in ${CMAKE_CURRENT_BINARY_DIR}/app.rc @ONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/RELEASE_NOTES.md")
+    file(READ "${CMAKE_SOURCE_DIR}/RELEASE_NOTES.md" RELEASE_NOTES_TEXT)
+    string(REPLACE ")DBPRO_NOTES\"" "DBPRO_NOTES_PLACEHOLDER" RELEASE_NOTES_TEXT "${RELEASE_NOTES_TEXT}")
+    configure_file(src/release_notes.h.in ${CMAKE_CURRENT_BINARY_DIR}/release_notes_data.h @ONLY)
 
     add_executable(DbPro WIN32
         src/main.cpp

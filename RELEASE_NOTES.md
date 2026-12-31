@@ -1,3 +1,15 @@
+# Db Pro 0.3.0
+
+## Novedades
+
+- **Tiempo límite de conexión por perfil (1–120 s)** aplicado en MySQL/MariaDB, PostgreSQL, SQL Server y MongoDB, con timeouts de socket para cancelaciones y conexiones muertas.
+- **Actualización de drivers en un clic** desde Ajustes para drivers descargados antiguos o incompatibles, sin descargar los que están al día.
+- **Informe de diagnóstico en un clic** para copiar al portapapeles un resumen sin SQL, servidores ni contraseñas.
+- **Errores con acción recomendada**: mensajes orientativos según el tipo de error con botones para reconectar, reintentar, recargar tras un conflicto o abrir los ajustes de tiempo límite.
+- **Novedades de la versión dentro de «Acerca de»** y mejoras de editor y cuadrícula documentadas en `CHANGELOG.md`.
+
+---
+
 # Db Pro 0.2.9
 
 ## Qué corrige
