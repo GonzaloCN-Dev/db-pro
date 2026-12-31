@@ -1,4 +1,4 @@
-import { ColumnUi, RowUi, TreeRowUi, TabUi, MetricUi, HistoryUi, ColumnCfgUi, SavedFilterUi } from "types.slint";
+import { ColumnUi, RowUi, TreeRowUi, TabUi, MetricUi, HistoryUi, ColumnCfgUi, SavedFilterUi, CompletionUi } from "types.slint";
 
 // Everything the UI shows or asks for goes through this global; src/app.cpp implements it.
 export global Backend {
@@ -63,6 +63,17 @@ export global Backend {
     callback settings-update-drivers();
     callback copy-diagnostics();
     callback sql-error-action();
+    in property <bool> ac-open: false;
+    in-out property <string> ac-filter: "";
+    in property <[CompletionUi]> ac-rows;
+    in property <int> ac-sel: 0;
+    in property <int> ac-paste-seq: 0;
+    callback ac-open-selected();
+    callback ac-open-plain();
+    callback ac-filter-changed(string);
+    callback ac-move(int);
+    callback ac-pick(int);
+    callback ac-close();
     callback open-logs-dir();
     in property <int> settings-page-size-index: 1;
     callback settings-page-size(int);

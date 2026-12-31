@@ -370,6 +370,26 @@ component DataView inherits Rectangle {
 
 component SqlView inherits Rectangle {
     background: Theme.surface;
+    property <bool> ac-ready: false;
+    property <int> ac-seq: Backend.ac-paste-seq;
+    changed ac-seq => {
+        if (self.ac-ready) {
+            sql-input.paste();
+            sql-input.focus();
+        }
+    }
+    init => { self.ac-ready = true; }
+
+    function open-complete() {
+        if (sql-input.has-selection) {
+            Backend.selection-begin();
+            sql-input.copy();
+            Backend.ac-open-selected();
+        } else {
+            Backend.ac-open-plain();
+        }
+    }
+
     function run() {
         if (sql-input.has-selection) {
             Backend.selection-begin();
@@ -400,6 +420,7 @@ component SqlView inherits Rectangle {
                 Btn { text: Backend.t("sql.open"); icon: "\u{E8E5}"; kind: "ghost"; compact: true; clicked => { Backend.open-sql-file(); } }
                 Btn { text: Backend.t("sql.save"); icon: "\u{E74E}"; kind: "ghost"; compact: true; clicked => { Backend.save-sql-file(sql-input.text); } }
                 Btn { text: Backend.t("hist.title"); icon: "\u{E81C}"; kind: "ghost"; compact: true; clicked => { Backend.hist-open-clicked(); } }
+                Btn { text: Backend.t("sql.complete"); icon: "\u{E8DD}"; kind: "ghost"; compact: true; clicked => { root.open-complete(); } }
                 Rectangle { }
                 Btn { text: Backend.t("sql.copy-result"); icon: "\u{E8B3}"; kind: "ghost"; compact: true; enabled: Backend.sql-rows.length > 0; clicked => { Backend.copy-sql-result(); } }
                 Btn { text: Backend.t("export"); icon: "\u{E896}"; kind: "ghost"; compact: true; enabled: Backend.sql-rows.length > 0; clicked => { Backend.export-sql-result(); } }
@@ -424,6 +445,14 @@ component SqlView inherits Rectangle {
                 selection-background-color: Theme.accent;
                 selection-foreground-color: #ffffff;
                 key-pressed(e) => {
+                    if (e.modifiers.control && e.text == " ") {
+                        root.open-complete();
+                        return accept;
+                    }
+                    if (e.text == Key.Escape && Backend.ac-open) {
+                        Backend.ac-close();
+                        return accept;
+                    }
                     if (e.text == Key.Return && (e.modifiers.control || e.modifiers.shift)) {
                         root.run();
                         return accept;
@@ -462,6 +491,72 @@ component SqlView inherits Rectangle {
             rows: Backend.sql-rows;
             content-width: Backend.sql-content-width;
             resized(i, w) => { Backend.sql-column-resized(i, w); }
+        }
+    }
+
+    // Autocomplete floating panel (declared after layout so it draws on top).
+    if Backend.ac-open: Rectangle {
+        x: 24px;
+        y: 48px;
+        width: min(440px, root.width - 48px);
+        height: min(330px, root.height - 60px);
+        background: Theme.surface;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.accent;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000055;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 6px;
+            Text {
+                text: Backend.t("ac.title") + "  —  " + Backend.t("ac.hint");
+                font-size: 11px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                height: 30px;
+                background: Theme.surface2;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Theme.border;
+                ac-filter := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text <=> Backend.ac-filter;
+                    font-size: 13px;
+                    color: Theme.text;
+                    single-line: true;
+                    selection-background-color: Theme.accent;
+                    edited => { Backend.ac-filter-changed(self.text); }
+                    key-pressed(e) => {
+                        if (e.text == Key.DownArrow) { Backend.ac-move(1); return accept; }
+                        if (e.text == Key.UpArrow) { Backend.ac-move(-1); return accept; }
+                        if (e.text == Key.Return || e.text == Key.Tab) { Backend.ac-pick(-1); return accept; }
+                        if (e.text == Key.Escape) { Backend.ac-close(); return accept; }
+                        return reject;
+                    }
+                    init => { self.focus(); self.select-all(); }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            if Backend.ac-rows.length == 0: Text { text: Backend.t("ac.empty"); font-size: 12px; color: Theme.text-faint; }
+            ListView {
+                vertical-stretch: 1;
+                for item[i] in Backend.ac-rows: Rectangle {
+                    height: 28px;
+                    background: i == Backend.ac-sel ? Theme.accent.with-alpha(0.20) : transparent;
+                    border-radius: 4px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text { text: item.label; color: Theme.text; font-size: 12px; font-family: Theme.mono; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                        Text { text: item.detail; color: Theme.text-dim; font-size: 10px; vertical-alignment: center; }
+                    }
+                    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Backend.ac-pick(i); } }
+                }
+            }
         }
     }
 }

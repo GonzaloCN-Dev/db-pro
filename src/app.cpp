@@ -20,6 +20,7 @@
 #include "core/brand.h"
 #include "core/engines.h"
 #include "core/erraction.h"
+#include "core/sqlcomplete.h"
 #include "core/changes.h"
 #include "release_notes.h"
 #include "release_notes_data.h"
@@ -241,6 +242,7 @@ public:
         B().set_colcfg_rows(colcfg_model_);
         B().set_sf_rows(sf_model_);
         B().set_sql_tabs(sql_tabs_model_);
+        B().set_ac_rows(ac_model_);
         init_sql_tabs();
         B().set_mon_metrics(mon_metrics_model_);
         B().set_mon_columns(mon_columns_model_);
@@ -328,6 +330,12 @@ private:
         if (condition == "settings-open") return B().get_settings_open();
         if (condition == "about-open") return B().get_about_open();
         if (condition == "about-notes-present") return !U(B().get_about_notes()).empty();
+        if (condition == "ac-open") return B().get_ac_open();
+        if (condition == "ac-closed") return !B().get_ac_open();
+        if (number_after("ac-sel=", expected)) return B().get_ac_sel() == expected && ac_sel_ == expected;
+        if (number_after("ac-count=", expected)) return (int)ac_items_.size() == expected;
+        if (condition.rfind("ac-first-label=", 0) == 0) return !ac_items_.empty() && ac_items_[0].label == condition.substr(14);
+        if (condition.rfind("ac-text-is=", 0) == 0) return U(B().get_sql_text()) == condition.substr(11);
         if (condition == "copyright-visible") return U(B().get_app_copyright()) == brand::kCopyright;
         if (condition == "dirty") {
             if (!changes_.empty()) return true;
@@ -632,6 +640,23 @@ private:
 
         // SQL editor
         b.on_run_sql(slint_safe("b.on_run_sql", [this](slint::SharedString t) { run_sql(U(t)); }));
+        b.on_ac_open_selected(slint_safe("b.on_ac_open_selected", [this] {
+            std::string sel;
+            auto got = platform::clipboard_get();
+            if (got) sel = *got;
+            if (saved_clipboard_) { platform::clipboard_set(*saved_clipboard_); saved_clipboard_.reset(); }
+            open_ac(sel);
+        }));
+        b.on_ac_open_plain(slint_safe("b.on_ac_open_plain", [this] { open_ac(""); }));
+        b.on_ac_filter_changed(slint_safe("b.on_ac_filter_changed", [this](slint::SharedString t) { B().set_ac_filter(t); refresh_ac(); }));
+        b.on_ac_move(slint_safe("b.on_ac_move", [this](int d) {
+            if (ac_items_.empty()) return;
+            int n = (int)ac_items_.size();
+            ac_sel_ = ((ac_sel_ + d) % n + n) % n;
+            B().set_ac_sel(ac_sel_);
+        }));
+        b.on_ac_pick(slint_safe("b.on_ac_pick", [this](int row) { ac_pick(row); }));
+        b.on_ac_close(slint_safe("b.on_ac_close", [this] { B().set_ac_open(false); }));
         b.on_selection_begin(slint_safe("b.on_selection_begin", [this] { saved_clipboard_ = platform::clipboard_get(); }));
         b.on_run_sql_selected(slint_safe("b.on_run_sql_selected", [this](slint::SharedString full) {
             // Slint does not expose the selection offsets, so the editor copies it and we read it back.
@@ -3082,6 +3107,74 @@ private:
         });
     }
 
+    // ------------------------------------------------------------------ SQL editor autocomplete
+    Dialect current_dialect() const
+    {
+        if (profile_.engine == "postgres") return Dialect::Postgres;
+        if (profile_.engine == "mysql" || profile_.engine == "mariadb") return Dialect::MySql;
+        if (profile_.engine == "mssql") return Dialect::MsSql;
+        if (profile_.engine == "duckdb") return Dialect::DuckDb;
+        return Dialect::Sqlite;
+    }
+
+    void collect_completion_names(std::vector<std::string> &tables, std::vector<std::string> &columns)
+    {
+        std::function<void(const Node &)> walk = [&](const Node &n) {
+            for (const auto &k : n.kids) {
+                if (k.kind >= 3) tables.push_back(!k.name.empty() ? k.name : k.label);
+                walk(k);
+            }
+        };
+        walk(root_);
+        if (table_open_) {
+            tables.push_back(meta_.table.name);
+            for (const auto &c : meta_.columns) columns.push_back(c.name);
+        }
+        for (const auto &t : tabs_) {
+            tables.push_back(t.meta.table.name);
+            for (const auto &c : t.meta.columns) columns.push_back(c.name);
+        }
+    }
+
+    void refresh_ac()
+    {
+        std::vector<std::string> tables, columns;
+        collect_completion_names(tables, columns);
+        ac_items_ = sql_completions(tables, columns, U(B().get_ac_filter()), current_dialect(), profile_.engine != "mongodb", 50);
+        std::vector<CompletionUi> v;
+        for (const auto &it : ac_items_) {
+            CompletionUi u {};
+            u.label = S(it.label);
+            u.detail = S(tr("ac.k." + it.kind));
+            u.kind = S(it.kind);
+            v.push_back(u);
+        }
+        ac_model_->set_vector(v);
+        ac_sel_ = 0;
+        B().set_ac_sel(0);
+    }
+
+    void open_ac(const std::string &prefix)
+    {
+        B().set_ac_filter(S(prefix));
+        B().set_ac_open(true);
+        refresh_ac();
+    }
+
+    void ac_pick(int row)
+    {
+        int r = row < 0 ? ac_sel_ : row;
+        if (r < 0 || r >= (int)ac_items_.size()) { B().set_ac_open(false); return; }
+        std::string insert = ac_items_[r].insert_text;
+        std::optional<std::string> prev_clip = platform::clipboard_get();
+        if (!platform::clipboard_set(insert)) return;
+        B().set_ac_open(false);
+        // Synchronous Slint changed handler calls sql-input.paste() (replaces selection or inserts at cursor).
+        B().set_ac_paste_seq(B().get_ac_paste_seq() + 1);
+        // Restore previous clipboard once the event loop turn has applied the paste.
+        post([prev_clip] { platform::clipboard_set(prev_clip.value_or("")); });
+    }
+
     // ------------------------------------------------------------------ SQL editor
     void run_sql(const std::string &text)
     {
@@ -3542,6 +3635,9 @@ private:
     size_t sql_active_ = 0;
     int sql_tab_seq_ = 0, sql_run_id_ = 0;
     std::shared_ptr<slint::VectorModel<TabUi>> sql_tabs_model_ = std::make_shared<slint::VectorModel<TabUi>>();
+    std::shared_ptr<slint::VectorModel<CompletionUi>> ac_model_ = std::make_shared<slint::VectorModel<CompletionUi>>();
+    std::vector<SqlCompletion> ac_items_;
+    int ac_sel_ = 0;
     CancelPtr sql_cancel_;
     QueryOutput sql_out_;
     std::vector<double> sql_widths_;
