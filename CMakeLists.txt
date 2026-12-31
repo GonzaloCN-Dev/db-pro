@@ -27,6 +27,7 @@ add_library(dbpro_core STATIC
     src/core/copyformat.cpp
     src/core/paste.cpp
     src/core/erraction.cpp
+    src/core/sqlcomplete.cpp
     src/store.cpp
     src/query_history.cpp
     src/column_layouts.cpp
@@ -92,7 +93,7 @@ foreach(drv ${DBPRO_ALL_DRIVER_TARGETS})
 endforeach()
 
 enable_testing()
-add_executable(dbpro_tests tests/test_main.cpp tests/test_sqlgen.cpp tests/test_sqlite.cpp tests/test_changes.cpp tests/test_export_store.cpp tests/test_sqlsafety.cpp tests/test_drivers.cpp tests/test_engines.cpp tests/test_updater.cpp tests/test_diagnostics.cpp tests/test_activity_view.cpp tests/test_query_history.cpp tests/test_column_layouts.cpp tests/test_copyformat.cpp tests/test_paste.cpp tests/test_saved_filters.cpp tests/test_stability.cpp tests/test_reliability.cpp tests/test_erraction.cpp)
+add_executable(dbpro_tests tests/test_main.cpp tests/test_sqlgen.cpp tests/test_sqlite.cpp tests/test_changes.cpp tests/test_export_store.cpp tests/test_sqlsafety.cpp tests/test_drivers.cpp tests/test_engines.cpp tests/test_updater.cpp tests/test_diagnostics.cpp tests/test_activity_view.cpp tests/test_query_history.cpp tests/test_column_layouts.cpp tests/test_copyformat.cpp tests/test_paste.cpp tests/test_saved_filters.cpp tests/test_stability.cpp tests/test_reliability.cpp tests/test_erraction.cpp tests/test_sqlcomplete.cpp)
 target_link_libraries(dbpro_tests PRIVATE dbpro_core)
 target_compile_definitions(dbpro_tests PRIVATE DBPRO_TEST_DRIVERS_DIR="${DBPRO_DRIVER_OUTPUT_DIR}")
 add_dependencies(dbpro_tests dbpro_drivers)
