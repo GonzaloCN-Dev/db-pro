@@ -8,29 +8,38 @@ $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if (-not (Test-Path $Exe)) { throw "Db Pro executable not found: $Exe" }
 if (-not (Test-Path (Join-Path $root "build\dbpro_seed.exe"))) { throw "Build dbpro_seed first." }
 
-function Invoke-UiScenario([string]$Name, [string]$ScriptName, [bool]$BadPath = $false) {
+function New-TestProfile([string]$Name, [string]$Path) {
+    return @{
+        id = "uitest" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+        name = $Name
+        engine = "sqlite"
+        path = $Path
+        database = ""
+        host = ""
+        port = 0
+        user = ""
+        env = 0
+        read_only = $false
+        tls = $true
+        trust_server_cert = $false
+    }
+}
+
+function Invoke-UiScenario([string]$Name, [string]$ScriptName, [bool]$BadPath = $false, [bool]$BadSecond = $false) {
     $dir = Join-Path $env:TEMP ("dbpro_ui_" + $Name + "_" + [guid]::NewGuid().ToString("N"))
     New-Item $dir -ItemType Directory | Out-Null
     $db = Join-Path $dir "sample.db"
-    if (-not $BadPath) { & (Join-Path $root "build\dbpro_seed.exe") $db 200 | Out-Null }
-    $path = if ($BadPath) { Join-Path (Join-Path $dir "missing-parent") "missing.db" } else { $db }
-    $profile = @{
-        version = 1
-        profiles = @(@{
-            id = "uitest" + [guid]::NewGuid().ToString("N").Substring(0, 8)
-            name = "Disposable SQLite"
-            engine = "sqlite"
-            path = $path
-            database = ""
-            host = ""
-            port = 0
-            user = ""
-            env = 0
-            read_only = $false
-            tls = $true
-            trust_server_cert = $false
-        })
+    if (-not $BadPath -or $BadSecond) { & (Join-Path $root "build\dbpro_seed.exe") $db 200 | Out-Null }
+    $badDbPath = Join-Path (Join-Path $dir "missing-parent") "missing.db"
+    $list = @()
+    if ($BadSecond) {
+        $list += (New-TestProfile "GoodA" $db)
+        $list += (New-TestProfile "BadB" $badDbPath)
+    } else {
+        $path = if ($BadPath) { $badDbPath } else { $db }
+        $list += (New-TestProfile "Disposable SQLite" $path)
     }
+    $profile = @{ version = 1; profiles = $list }
     $profile | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $dir "connections.json") -Encoding utf8
     '{"dark":true,"lang":"es","page_size":100,"monitor_interval":1}' | Set-Content (Join-Path $dir "settings.json") -Encoding utf8
     $script = Join-Path $PSScriptRoot $ScriptName
@@ -85,3 +94,4 @@ Invoke-UiScenario "about-notes" "about-notes.txt"
 Invoke-UiScenario "sql-autocomplete" "sql-autocomplete.txt"
 Invoke-UiScenario "pin-columns" "pin-columns.txt"
 Invoke-UiScenario "value-filter" "value-filter.txt"
+Invoke-UiScenario "reconnect-target" "reconnect-target.txt" $false $true

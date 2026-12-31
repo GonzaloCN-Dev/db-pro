@@ -177,3 +177,64 @@ TEST(diagnostics_report_filters_untrusted_lines_and_keeps_privacy_safe_events)
     CHECK(tail.find("SELECT") == std::string::npos);
     fs::remove_all(dir, ec);
 }
+
+TEST(diagnostics_report_rejects_trailing_tokens_even_with_allowlist_marker)
+{
+    std::string bad =
+        "2026-12-31T10:00:00 caught-ui-exception site=x type=y phase=idle host=prod-db01.internal user=admin pwd=s3cret INSERT INTO audit VALUES ('x')\n"
+        "2026-12-31T10:00:01 exception code=0xC0000005 address=0x0000000000001234 module=foo.dll phase=idle DROP TABLE customers\n"
+        "2026-12-31T10:00:02 caught-ui-exception site=x type=y phase=idle FROM users\n"
+        "2026-12-31T10:00:03 event session-exit-clean extra\n"
+        "caught-ui-exception site=x type=y phase=idle pwd=abc\n";
+    std::string out = diagnostics::format_diagnostics_report("0.3.0", 4, {}, bad);
+    CHECK(out.find("prod-db01") == std::string::npos);
+    CHECK(out.find("s3cret") == std::string::npos);
+    CHECK(out.find("DROP TABLE") == std::string::npos);
+    CHECK(out.find("FROM users") == std::string::npos);
+    CHECK(out.find("pwd=abc") == std::string::npos);
+    CHECK(out.find("extra") == std::string::npos);
+
+    // Legitimate records produced by this module itself must pass (with and without timestamp prefix).
+    std::string good_raw = diagnostics::format_caught_exception_record("b.on_save", "class dbp::DbError", diagnostics::Phase::SavingChanges) + "\n"
+                        + diagnostics::format_exception_record(0xC0000005u, 0x1234u, "dbpro_driver_mssql.dll", diagnostics::Phase::FetchingPage) + "\n"
+                        + "2026-12-31T10:00:00 event session-exit-clean\n";
+    std::string good = diagnostics::format_diagnostics_report("0.3.0", 4, {}, good_raw);
+    CHECK(good.find("site=b.on_save") != std::string::npos);
+    CHECK(good.find("module=dbpro_driver_mssql.dll") != std::string::npos);
+    CHECK(good.find("event session-exit-clean") != std::string::npos);
+}
+
+TEST(profile_wrong_json_types_and_bad_entries_never_drop_siblings_or_settings)
+{
+    fs::path dir = fresh_rel_dir("badjson_types");
+    {
+        std::ofstream f(dir / "connections.json");
+        f << R"({"version":1,"profiles":[
+            {"id":"str","name":"StrCT","engine":"mysql","connect_timeout":"20"},
+            {"id":"nul","name":"NullCT","engine":"mssql","connect_timeout":null},
+            {"id":"bool","name":"BoolCT","engine":"postgres","connect_timeout":true},
+            {"id":"portbad","name":"BadPort","engine":"mysql","port":"not-a-number"},
+            {"id":"good","name":"Good","engine":"postgres","connect_timeout":30}
+        ]})";
+        std::ofstream s(dir / "settings.json");
+        s << R"({"dark":false,"query_timeout":45})";
+    }
+    Store s(dir.string());
+    s.load();
+    // 4 well-formed entries survive (str/nul/bool default to 10, portbad skipped); settings still loaded!
+    CHECK_EQ(s.profiles.size(), size_t(4));
+    CHECK(!s.settings.dark);
+    CHECK_EQ(s.settings.query_timeout, 45);
+    bool found_good = false;
+    for (const auto &p : s.profiles) {
+        if (p.id == "good") { found_good = true; CHECK_EQ(p.connect_timeout, 30); }
+        else CHECK_EQ(p.connect_timeout, 10);
+    }
+    CHECK(found_good);
+
+    int imported = s.import_profiles_json(R"({"profiles":[{"id":"x","name":"One","engine":"mysql","port":"bad"},{"id":"y","name":"Two","engine":"postgres"}]})");
+    CHECK_EQ(imported, 1);
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}

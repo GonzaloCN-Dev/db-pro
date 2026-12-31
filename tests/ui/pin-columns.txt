@@ -13,8 +13,21 @@ click 522 279
 wait 300
 assert columns-pinned=1
 assert first-col-pinned
+assert overlay-covers-gutter
 click 859 610
 wait 300
+# Focus grid on a cell and PageDown vertically: overlay rows must stay aligned with main rows.
+click 600 216
+wait 150
+key pgdn
+key pgdn
+key pgdn
+key pgdn
+key pgdn
+key pgdn
+wait 300
+assert main-grid-scrolled
+assert rows-in-sync
 shot pinned-grid
 click 1202 100
 wait 300

@@ -5,6 +5,14 @@ click 100 146
 wait-for connected 8000
 click 100 174
 wait-for table-open 8000
+# Opening the dialog with all values pre-checked and clicking Apply untouched must NOT create an IN filter.
+click 1107 185
+wait-for vf-open 4000
+wait-for vf-rows=7 8000
+click 878 643
+wait-for vf-closed 4000
+assert filter-count=0
+# Now open again and pick only Chile.
 click 1107 185
 wait-for vf-open 4000
 wait-for vf-rows=7 8000

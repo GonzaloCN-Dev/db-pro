@@ -82,3 +82,20 @@ TEST(initial_value_checks_and_choice_toggles_match_value_types)
     CHECK_EQ(chosen.size(), size_t(1));
     CHECK_EQ(chosen[0].kind, Value::Kind::Text);
 }
+
+TEST(chosen_values_from_group_recovers_full_prior_selection_beyond_page)
+{
+    std::vector<Value> prev_vals;
+    for (int64_t i = 0; i < 205; ++i) prev_vals.push_back(Value::integer(i));
+    prev_vals.push_back(Value::null());
+    FilterGroup prev = make_value_filter("id", prev_vals);
+    auto restored = chosen_values_from_group(&prev);
+    CHECK_EQ(restored.size(), size_t(206)); // all 205 ints + NULL, NOT just the first 200 page values
+
+    std::vector<Value> visible;
+    for (int64_t i = 0; i < 200; ++i) visible.push_back(Value::integer(i));
+    auto checks = initial_value_checks(&prev, visible);
+    for (bool c : checks) CHECK(c);
+
+    CHECK(chosen_values_from_group(nullptr).empty());
+}

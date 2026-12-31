@@ -27,6 +27,8 @@ TEST(err_advice_maps_kinds_and_contexts_to_safe_actions)
     CHECK(err_advice(ErrKind::Cancelled, ErrContext::PageLoad).action == ErrAction::None);
     CHECK(err_advice(ErrKind::ReadOnly, ErrContext::Save).action == ErrAction::None);
     CHECK(err_advice(ErrKind::Validation, ErrContext::Save).hint_key[0] != '\0');
+    // A connection timeout offers retrying the connection (not query-timeout settings, which don't apply).
+    CHECK(err_advice(ErrKind::Timeout, ErrContext::Connect).action == ErrAction::Reconnect);
 }
 
 TEST(extract_version_notes_finds_section_between_headers_and_rules)

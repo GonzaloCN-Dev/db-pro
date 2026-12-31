@@ -83,6 +83,18 @@ FilterGroup make_value_filter(const std::string &column, const std::vector<Value
     return out;
 }
 
+std::vector<Value> chosen_values_from_group(const FilterGroup *prev_for_column)
+{
+    std::vector<Value> out;
+    if (!prev_for_column) return out;
+    std::vector<Value> in_vals;
+    bool has_null = false;
+    collect_in_values(*prev_for_column, in_vals, has_null);
+    for (const auto &v : in_vals) if (v.kind != Value::Kind::Null) toggle_value_in_choices(out, v, true);
+    if (has_null) toggle_value_in_choices(out, Value::null(), true);
+    return out;
+}
+
 std::vector<bool> initial_value_checks(const FilterGroup *prev_for_column, const std::vector<Value> &vals)
 {
     std::vector<bool> out(vals.size(), true);

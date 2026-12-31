@@ -1,0 +1,22 @@
+# Connected to GoodA, then attempted BadB (fails). Reconnect button must retry BadB, not GoodA.
+size 1360 800
+wait 400
+click 100 146
+wait-for connected 8000
+assert connected
+# Collapse GoodA root node so BadB stays on profile row 1 (y~172).
+click 100 146
+wait 300
+click 100 172
+wait-for connection-error 8000
+assert dialog-open
+assert not-connected
+ui dialog-ok
+wait-for dialog-open 8000
+wait 300
+assert not-connected
+assert dialog-open
+ui dialog-cancel
+wait-for dialog-closed 3000
+assert dialog-closed
+quit

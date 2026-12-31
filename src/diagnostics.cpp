@@ -108,15 +108,73 @@ std::string lower_ascii(std::string s)
     return s;
 }
 
-bool is_safe_log_line(const std::string &line)
+bool take_lit(const std::string &s, size_t &pos, const std::string &lit)
 {
-    if (line.empty()) return false;
-    bool allowed = line.find("caught-ui-exception") != std::string::npos ||
-                   line.find("exception code=") != std::string::npos ||
-                   line.find("previous-session abnormal-exit") != std::string::npos ||
-                   line.find("event session-exit-clean") != std::string::npos;
-    if (!allowed) return false;
-    std::string low = lower_ascii(line);
+    if (s.compare(pos, lit.size(), lit) != 0) return false;
+    pos += lit.size();
+    return true;
+}
+
+bool tag_char(unsigned char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+}
+
+bool take_tok(const std::string &s, size_t &pos, size_t max_len)
+{
+    size_t start = pos;
+    while (pos < s.size() && pos - start < max_len && tag_char((unsigned char)s[pos])) ++pos;
+    return pos > start;
+}
+
+bool take_hex(const std::string &s, size_t &pos, size_t count)
+{
+    size_t start = pos;
+    while (pos < s.size() && pos - start <= count && std::isxdigit((unsigned char)s[pos])) ++pos;
+    return pos - start == count;
+}
+
+bool valid_phase_end(const std::string &s, size_t &pos)
+{
+    size_t start = pos;
+    if (!take_tok(s, pos, 32) || pos != s.size()) return false;
+    static const std::vector<std::string> phases = { "idle", "connecting", "listing_objects", "table_metadata", "fetching_page",
+                                                     "rendering_page", "saving_changes", "monitoring", "exporting", "unknown" };
+    std::string p = s.substr(start, pos - start);
+    for (const auto &name : phases) if (p == name) return true;
+    return false;
+}
+
+bool is_safe_log_line(const std::string &line_in)
+{
+    if (line_in.empty()) return false;
+    std::string line = line_in;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    std::string s = line;
+    // Optional standard 20-char timestamp prefix "YYYY-MM-DDTHH:MM:SS " written by write_record.
+    if (s.size() > 20 && s[4] == '-' && s[7] == '-' && s[10] == 'T' && s[13] == ':' && s[16] == ':' && s[19] == ' ') {
+        bool digits_ok = true;
+        for (size_t i = 0; i < 19; ++i) {
+            if (i == 4 || i == 7 || i == 10 || i == 13 || i == 16) continue;
+            if (!std::isdigit((unsigned char)s[i])) digits_ok = false;
+        }
+        if (digits_ok) s = s.substr(20);
+    }
+
+    size_t pos = 0;
+    bool ok = false;
+    if (s == "event session-exit-clean") {
+        ok = true;
+    } else if (take_lit(s, pos, "caught-ui-exception site=")) {
+        ok = take_tok(s, pos, 64) && take_lit(s, pos, " type=") && take_tok(s, pos, 64) && take_lit(s, pos, " phase=") && valid_phase_end(s, pos);
+    } else if (take_lit(s, pos, "exception code=0x")) {
+        ok = take_hex(s, pos, 8) && take_lit(s, pos, " address=0x") && take_hex(s, pos, 16) &&
+             take_lit(s, pos, " module=") && take_tok(s, pos, 96) && take_lit(s, pos, " phase=") && valid_phase_end(s, pos);
+    } else if (take_lit(s, pos, "previous-session abnormal-exit version=")) {
+        ok = take_tok(s, pos, 32) && take_lit(s, pos, " phase=") && valid_phase_end(s, pos);
+    }
+    if (!ok) return false;
+    std::string low = lower_ascii(s);
     return low.find("password") == std::string::npos && low.find("select") == std::string::npos;
 }
 

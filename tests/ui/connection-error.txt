@@ -5,4 +5,11 @@ click 100 146
 wait-for connection-error 6000
 assert dialog-open
 shot connection-error
+# Primary action (Reintentar/Reconectar) must retry the attempted bad profile even though profile_ is empty.
+ui dialog-ok
+wait-for dialog-open 8000
+assert not-connected
+ui dialog-cancel
+wait-for dialog-closed 3000
+assert dialog-closed
 quit

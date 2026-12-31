@@ -75,3 +75,19 @@ TEST(sql_completions_skips_empty_and_invalid_names_without_throwing)
     CHECK(has_ok_table);
     CHECK(has_ok_col);
 }
+
+TEST(sql_completions_quotes_literal_keywords_and_parenless_current_timestamp)
+{
+    auto items = sql_completions({}, { "true", "false", "cast", "convert" }, "", Dialect::Postgres);
+    int quoted = 0;
+    for (const auto &it : items) {
+        if (it.kind != "column") continue;
+        if (it.insert_text == quote_ident(Dialect::Postgres, it.label)) ++quoted;
+    }
+    CHECK_EQ(quoted, 4);
+
+    auto ct = sql_completions({}, {}, "current_", Dialect::Postgres);
+    bool bare_ct = false;
+    for (const auto &it : ct) if (it.label == "CURRENT_TIMESTAMP" && it.insert_text == "CURRENT_TIMESTAMP") bare_ct = true;
+    CHECK(bare_ct);
+}

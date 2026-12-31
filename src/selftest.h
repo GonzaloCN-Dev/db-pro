@@ -23,6 +23,8 @@ public:
 
     // Optional fault injector for stability self-tests (set by Controller when DBPRO_SELFTEST is active).
     std::function<void(const std::string &)> fault_hook;
+    // Deterministic UI actions such as pressing dialog OK/Cancel through the real dialog callback path.
+    std::function<void(const std::string &)> ui_action;
 
 private:
     void step();

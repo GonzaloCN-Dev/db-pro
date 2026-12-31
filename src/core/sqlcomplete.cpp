@@ -31,28 +31,31 @@ bool bare_ident(const std::string &s)
     return true;
 }
 
-const std::set<std::string> &keyword_set()
-{
-    static const std::set<std::string> k = {
-        "select", "from", "where", "group", "order", "having", "limit", "offset", "insert", "into", "values", "update", "set", "delete",
-        "create", "table", "alter", "drop", "join", "inner", "left", "right", "full", "outer", "cross", "on", "as", "and", "or", "not",
-        "null", "is", "in", "exists", "between", "like", "ilike", "distinct", "case", "when", "then", "else", "end", "union", "all", "by",
-        "asc", "desc", "primary", "key", "foreign", "references", "index", "view", "begin", "commit", "rollback", "with", "over", "partition"
-    };
-    return k;
-}
-
 const char *const kKeywords[] = {
     "SELECT", "FROM", "WHERE", "GROUP", "ORDER", "BY", "HAVING", "LIMIT", "OFFSET", "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE",
     "CREATE", "TABLE", "ALTER", "DROP", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "ON", "AS", "AND", "OR", "NOT",
     "NULL", "IS", "IN", "EXISTS", "BETWEEN", "LIKE", "ILIKE", "DISTINCT", "CASE", "WHEN", "THEN", "ELSE", "END", "UNION", "ALL",
-    "ASC", "DESC", "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "INDEX", "VIEW", "BEGIN", "COMMIT", "ROLLBACK", "WITH", "OVER", "PARTITION", "TRUE", "FALSE"
+    "ASC", "DESC", "PRIMARY", "KEY", "FOREIGN", "REFERENCES", "INDEX", "VIEW", "BEGIN", "COMMIT", "ROLLBACK", "WITH", "OVER", "PARTITION",
+    "TRUE", "FALSE", "CURRENT_TIMESTAMP", "CURRENT_DATE"
 };
 
 const char *const kFunctions[] = {
     "COUNT", "SUM", "AVG", "MIN", "MAX", "COALESCE", "NULLIF", "CAST", "CONVERT", "SUBSTRING", "LENGTH", "UPPER", "LOWER", "TRIM", "CONCAT",
-    "NOW", "CURRENT_TIMESTAMP", "CURRENT_DATE", "DATE_TRUNC", "EXTRACT", "ROUND", "ABS", "FLOOR", "CEIL", "GREATEST", "LEAST"
+    "NOW", "DATE_TRUNC", "EXTRACT", "ROUND", "ABS", "FLOOR", "CEIL", "GREATEST", "LEAST"
 };
+
+const std::set<std::string> &keyword_set()
+{
+    static const std::set<std::string> k = [] {
+        std::set<std::string> s;
+        for (const char *w : kKeywords) s.insert(lower(w));
+        // SQL type-conversion functions behave like keywords and must never insert as bare identifiers.
+        s.insert("cast");
+        s.insert("convert");
+        return s;
+    }();
+    return k;
+}
 
 bool clean_name(const std::string &s)
 {

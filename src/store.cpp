@@ -50,7 +50,9 @@ static Profile from_json(const json &j)
     p.read_only = j.value("read_only", false);
     p.tls = j.value("tls", true);
     p.trust_server_cert = j.value("trust_server_cert", false);
-    p.connect_timeout = std::clamp(j.value("connect_timeout", 10), 1, 120);
+    int64_t ct = 10;
+    if (j.contains("connect_timeout") && j.at("connect_timeout").is_number_integer()) ct = j.at("connect_timeout").get<int64_t>();
+    p.connect_timeout = (int)std::clamp<int64_t>(ct, 1, 120);
     return p;
 }
 
@@ -98,16 +100,25 @@ static std::string read_file(const fs::path &p)
 void Store::load()
 {
     profiles.clear();
+    fs::path base(platform::widen(dir_));
     try {
-        fs::path pf = fs::path(platform::widen(dir_)) / L"connections.json";
+        fs::path pf = base / L"connections.json";
         if (fs::exists(pf)) {
             json j = json::parse(read_file(pf));
             for (auto &e : j.value("profiles", json::array())) {
-                Profile p = from_json(e);
-                if (!p.id.empty()) profiles.push_back(p);
+                try {
+                    Profile p = from_json(e);
+                    if (!p.id.empty()) profiles.push_back(p);
+                } catch (...) {
+                    // One malformed profile must never drop sibling profiles or settings.
+                }
             }
         }
-        fs::path sf = fs::path(platform::widen(dir_)) / L"settings.json";
+    } catch (...) {
+        // A corrupt file must not stop the app from starting; the user simply sees no profiles.
+    }
+    try {
+        fs::path sf = base / L"settings.json";
         if (fs::exists(sf)) {
             json j = json::parse(read_file(sf));
             settings.dark = j.value("dark", true);
@@ -120,7 +131,7 @@ void Store::load()
             settings.query_timeout = std::clamp(j.value("query_timeout", 0), 0, 3600);
         }
     } catch (...) {
-        // A corrupt file must not stop the app from starting; the user simply sees no profiles.
+        // Settings parse failure stays isolated to settings defaults.
     }
 }
 
@@ -167,11 +178,15 @@ int Store::import_profiles_json(const std::string &text)
     json j = json::parse(text);
     int n = 0;
     for (auto &e : j.value("profiles", json::array())) {
-        Profile p = from_json(e);
-        if (p.name.empty() || p.engine.empty()) continue;
-        p.id = new_id(); // never collide with, or overwrite, an existing profile
-        profiles.push_back(p);
-        ++n;
+        try {
+            Profile p = from_json(e);
+            if (p.name.empty() || p.engine.empty()) continue;
+            p.id = new_id(); // never collide with, or overwrite, an existing profile
+            profiles.push_back(p);
+            ++n;
+        } catch (...) {
+            continue;
+        }
     }
     return n;
 }

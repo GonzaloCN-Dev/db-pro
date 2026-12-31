@@ -96,8 +96,8 @@ std::string key_text(const std::string &name)
     if (name == "down") return "\xEF\x9C\x81";  // U+F701
     if (name == "left") return "\xEF\x9C\x82";  // U+F702
     if (name == "right") return "\xEF\x9C\x83"; // U+F703
-    if (name == "pgup") return "\xEF\x9C\xA9";  // U+F72C
-    if (name == "pgdn") return "\xEF\x9C\xAA";  // U+F72D
+    if (name == "pgup") return "\xEF\x9C\xAC";  // U+F72C
+    if (name == "pgdn") return "\xEF\x9C\xAD";  // U+F72D
     if (name == "end") return "\xEF\x9C\xAB";   // U+F72B
     if (name == "f5") return "\xEF\x9C\x88";    // U+F708
     return {};
@@ -240,6 +240,12 @@ bool SelfTest::run_line(const std::string &line)
         in >> kind;
         if (!fault_hook) { failures_.push_back("fault command without fault_hook"); return false; }
         fault_hook(kind);
+        wait_ms_ = 80;
+    } else if (cmd == "ui") {
+        std::string act;
+        in >> act;
+        if (!ui_action) { failures_.push_back("ui command without hook"); return false; }
+        ui_action(act);
         wait_ms_ = 80;
     } else if (cmd == "quit") {
         finish();

@@ -3,6 +3,7 @@
 // slint::invoke_from_event_loop. Each data request carries a generation number; late answers are dropped.
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <cctype>
 #include <cstdio>
@@ -271,6 +272,7 @@ public:
             const char *out = std::getenv("DBPRO_SELFTEST_OUT");
             selftest = std::make_unique<SelfTest>(ui_->window(), script, out ? out : ".", [this](const std::string &c) { return selftest_probe(c); });
             selftest->fault_hook = [this](const std::string &kind) { inject_fault(kind); };
+            selftest->ui_action = [this](const std::string &act) { run_selftest_ui_action(act); };
             selftest->start();
         }
         startup_update_check();
@@ -362,6 +364,10 @@ private:
             return true;
         }
         if (condition == "dialog-open") return B().get_dlg_confirm_open();
+        if (condition == "dialog-closed") return !B().get_dlg_confirm_open();
+        if (condition == "rows-in-sync") return std::fabs(B().get_grid_scroll_y() - B().get_overlay_scroll_y()) < 2.0;
+        if (condition == "main-grid-scrolled") return B().get_grid_scroll_y() < -20.0;
+        if (condition == "overlay-covers-gutter") return std::fabs(B().get_overlay_x_px()) < 1.0;
         if (condition == "history-open") return B().get_hist_open();
         if (condition == "history-closed") return !B().get_hist_open();
         if (condition == "sql-error") return B().get_sql_error();
@@ -468,6 +474,20 @@ private:
         B().set_dlg_info(info);
         B().set_dlg_confirm_open(true);
     }
+    void finish_dialog(int r)
+    {
+        B().set_dlg_confirm_open(false);
+        auto cb = std::move(dlg_cb_);
+        dlg_cb_ = nullptr;
+        if (cb) cb(r);
+    }
+
+    void run_selftest_ui_action(const std::string &act)
+    {
+        if (act == "dialog-ok") finish_dialog(1);
+        else if (act == "dialog-cancel") finish_dialog(0);
+    }
+
     void notify(const std::string &title, const std::string &text)
     {
         confirm(title, text, "", tr("ok"), "", false, false, nullptr, true);
@@ -489,12 +509,15 @@ private:
     void run_err_action(ErrAction a)
     {
         switch (a) {
-        case ErrAction::Reconnect:
-            if (!profile_.engine.empty()) {
-                Profile p = profile_;
-                guard_all([this, p] { connect(p); });
+        case ErrAction::Reconnect: {
+            std::optional<Profile> target = last_attempted_connect_ ? last_attempted_connect_
+                                         : (!profile_.engine.empty() ? std::optional<Profile>(profile_) : std::nullopt);
+            if (target) {
+                Profile tp = *target;
+                guard_all([this, tp] { connect(tp); });
             }
             break;
+        }
         case ErrAction::RetryLoad:
             guard([this] { load_page(false); });
             break;
@@ -667,11 +690,13 @@ private:
             const Value &v = vf_vals_[(size_t)i];
             bool chosen = false;
             for (const auto &c : vf_chosen_) if (same_value(c, v)) { chosen = true; break; }
+            vf_all_default_ = false;
             toggle_value_in_choices(vf_chosen_, v, !chosen);
             render_vf_rows();
             update_vf_counts();
         }));
         b.on_vf_select_all(slint_safe("b.on_vf_select_all", [this](bool all) {
+            vf_all_default_ = all;
             for (const auto &v : vf_vals_) toggle_value_in_choices(vf_chosen_, v, all);
             render_vf_rows();
             update_vf_counts();
@@ -721,12 +746,7 @@ private:
         b.on_copy_sql_result(slint_safe("b.on_copy_sql_result", [this] { copy_sql_result(); }));
 
         // dialogs
-        b.on_dlg_result(slint_safe("b.on_dlg_result", [this](int r) {
-            B().set_dlg_confirm_open(false);
-            auto cb = std::move(dlg_cb_);
-            dlg_cb_ = nullptr;
-            if (cb) cb(r);
-        }));
+        b.on_dlg_result(slint_safe("b.on_dlg_result", [this](int r) { finish_dialog(r); }));
         b.on_cd_engine_picked(slint_safe("b.on_cd_engine_picked", [this](int i) { engine_picked(i); }));
         b.on_cd_driver_install(slint_safe("b.on_cd_driver_install", [this] { install_driver(); }));
         b.on_cd_browse(slint_safe("b.on_cd_browse", [this] {
@@ -1046,6 +1066,7 @@ private:
     void connect(const Profile &p)
     {
         if (connecting_) return;
+        last_attempted_connect_ = p;
         last_connection_failed_ = false;
         disconnect();
         connecting_ = true;
@@ -1067,6 +1088,7 @@ private:
                     conn_ = c;
                     caps_ = c->caps();
                     profile_ = p;
+                    last_attempted_connect_.reset();
                     connected_ = true;
                     root_ = Node();
                     root_.label = p.name;
@@ -1175,6 +1197,7 @@ private:
         connected_ = false;
         table_open_ = false;
         loading_ = false;
+        saving_ = false;
         changes_.clear();
         rows_.clear();
         root_ = Node();
@@ -1394,9 +1417,14 @@ private:
                         const FilterGroup *prev = nullptr;
                         auto it = value_filters_.find(vf_col_);
                         if (it != value_filters_.end()) prev = &it->second;
-                        std::vector<bool> checks = initial_value_checks(prev, vals);
-                        vf_chosen_.clear();
-                        for (size_t i = 0; i < vals.size(); ++i) if (checks[i]) vf_chosen_.push_back(vals[i]);
+                        if (prev) {
+                            // Preserve the full previous selection (including values outside this page of distinct results).
+                            vf_chosen_ = chosen_values_from_group(prev);
+                            vf_all_default_ = false;
+                        } else {
+                            vf_chosen_ = vals;
+                            vf_all_default_ = !vf_chosen_.empty();
+                        }
                     }
                     vf_vals_ = std::move(vals);
                     B().set_vf_loading(false);
@@ -1445,34 +1473,37 @@ private:
     {
         if (!table_open_ || vf_col_ < 0 || vf_col_ >= (int)filters_.size()) return;
         if (!changes_.empty()) { set_status(tr("unsaved.title")); return; }
+        if (vf_all_default_) {
+            clear_value_filter_for(vf_col_);
+            return;
+        }
         if (vf_chosen_.empty()) return;
         FilterGroup fg = make_value_filter(meta_.columns[vf_col_].name, vf_chosen_);
         size_t n = vf_chosen_.size();
         int ci = vf_col_;
         close_value_filter();
-        if (fg.empty()) {
-            value_filters_.erase(ci);
-            filters_[ci] = ColFilter();
-        } else {
-            value_filters_[ci] = std::move(fg);
-            filters_[ci].text = trf("vf.summary", { std::to_string(n) });
-            filters_[ci].value_count = (int)n;
-            filters_[ci].active = true;
-            filters_[ci].err.clear();
-        }
+        value_filters_[ci] = std::move(fg);
+        filters_[ci].text = trf("vf.summary", { std::to_string(n) });
+        filters_[ci].value_count = (int)n;
+        filters_[ci].active = true;
+        filters_[ci].err.clear();
+        apply_filters(true);
+        refresh_columns();
+    }
+
+    void clear_value_filter_for(int ci)
+    {
+        value_filters_.erase(ci);
+        if (ci >= 0 && ci < (int)filters_.size()) filters_[ci] = ColFilter();
+        close_value_filter();
         apply_filters(true);
         refresh_columns();
     }
 
     void clear_column_value_filter()
     {
-        if (vf_col_ >= 0 && vf_col_ < (int)filters_.size()) {
-            value_filters_.erase(vf_col_);
-            filters_[vf_col_] = ColFilter();
-        }
-        close_value_filter();
-        apply_filters(true);
-        refresh_columns();
+        if (!changes_.empty()) { set_status(tr("unsaved.title")); return; }
+        clear_value_filter_for(vf_col_);
     }
 
     // ------------------------------------------------------------------ unsaved-change guard
@@ -2155,7 +2186,7 @@ private:
             SavedFilter sf;
             sf.name = U(name);
             for (size_t ci = 0; ci < filters_.size(); ++ci) {
-                if (!filters_[ci].active) continue;
+                if (!filters_[ci].active || filters_[ci].value_count >= 0) continue;
                 auto ops = col_ops(ci);
                 Op op = ops[std::clamp(filters_[ci].op, 0, (int)ops.size() - 1)];
                 sf.items.push_back({ meta_.columns[ci].name, op_label(op), filters_[ci].text });
@@ -2570,6 +2601,7 @@ private:
         } else if (idx - 1 < (int)menu_ops_.size()) {
             value_filters_.erase(ci);
             f.value_count = -1;
+            f.text.clear();
             auto ops = col_ops(ci);
             Op chosen = menu_ops_[idx - 1];
             for (size_t k = 0; k < ops.size(); ++k)
@@ -2786,9 +2818,9 @@ private:
             try {
                 ApplyReport rep = c->apply_changes(meta, list);
                 post([this, rep, then, cg] {
+                    if (cg != conn_gen_) return;
                     saving_ = false;
                     set_busy();
-                    if (cg != conn_gen_) return;
                     changes_.clear();
                     set_status(trf("save.done", { std::to_string(rep.inserted), std::to_string(rep.updated), std::to_string(rep.deleted) }));
                     if (then) then();
@@ -2799,7 +2831,8 @@ private:
                 bool conflict = e.kind == ErrKind::Conflict;
                 bool lost = is_connection_lost(e.kind);
                 ErrKind kind = e.kind;
-                post([this, m, conflict, lost, kind, c] {
+                post([this, cg, m, conflict, lost, kind, c] {
+                    if (cg != conn_gen_) return;
                     saving_ = false;
                     set_busy();
                     std::string msg = conflict ? tr("save.conflict") : trf("save.failed", { m });
@@ -2809,7 +2842,8 @@ private:
                 });
             } catch (const std::exception &e) {
                 std::string m = e.what();
-                post([this, m] {
+                post([this, cg, m] {
+                    if (cg != conn_gen_) return;
                     saving_ = false;
                     set_busy();
                     set_status(trf("save.failed", { m }));
@@ -3822,6 +3856,7 @@ private:
     bool connected_ = false, connecting_ = false, last_connection_failed_ = false;
     std::string connecting_id_;
     Profile profile_;
+    std::optional<Profile> last_attempted_connect_; // profile being attempted (set until connect succeeds) for Retry/Reconnect
     std::shared_ptr<Connector> conn_;
     Capabilities caps_;
     uint64_t conn_gen_ = 0;
@@ -3843,6 +3878,7 @@ private:
     std::shared_ptr<CancelToken> vf_cancel_;
     uint64_t vf_gen_ = 0;
     int vf_col_ = -1;
+    bool vf_all_default_ = false; // fresh-open "all visible selected" untouched state: Apply leaves column unfiltered
     slint::Timer vf_timer_;
     std::vector<double> widths_;
     FilterGroup pending_group_;

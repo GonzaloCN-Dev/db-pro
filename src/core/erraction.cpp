@@ -10,6 +10,7 @@ ErrAdvice err_advice(ErrKind kind, ErrContext ctx)
     case ErrKind::Connection:
         return { "err.hint.connection", ErrAction::Reconnect, "err.act.reconnect" };
     case ErrKind::Timeout:
+        if (ctx == ErrContext::Connect) return { "err.hint.conn-timeout", ErrAction::Reconnect, "err.act.retry-connect" };
         return { "err.hint.timeout", ErrAction::IncreaseTimeout, "err.act.settings-timeout" };
     case ErrKind::Conflict:
         if (ctx == ErrContext::Save) return { "err.hint.conflict", ErrAction::ReloadAfterConflict, "err.act.reload-discard" };

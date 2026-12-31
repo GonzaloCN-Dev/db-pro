@@ -208,6 +208,7 @@ export component DataGrid inherits Rectangle {
     fs := FocusScope {
         height: root.height - (hs.visible ? hs.height : 0px);
         key-pressed(e) => {
+            if (Backend.vf-open) { return reject; }
             if (Backend.edit-row >= 0) {
                 return reject;
             }
@@ -369,7 +370,8 @@ export component DataGrid inherits Rectangle {
                 // ---- rows
                 Rectangle {
                     vertical-stretch: 1;
-                    ListView {
+                    main-rows-lv := ListView {
+                        changed content-y => { Backend.grid-scroll-y = self.content-y / 1px; }
                         property <int> scroll-token: Backend.scroll-token;
                         changed scroll-token => {
                             let top = Backend.scroll-row * GridMetrics.row-height;
@@ -484,9 +486,11 @@ export component DataGrid inherits Rectangle {
 
     // Frozen pinned columns overlay: drawn above the horizontally scrolling layer.
     if Backend.pinned-width > 0px: Rectangle {
-        x: GridMetrics.gutter;
+        changed x => { Backend.overlay-x-px = self.x / 1px; }
+        init => { Backend.overlay-x-px = self.x / 1px; }
+        x: 0px;
         y: 0px;
-        width: Backend.pinned-width;
+        width: GridMetrics.gutter + Backend.pinned-width;
         height: root.height - (hs.visible ? hs.height : 0px);
         clip: true;
         background: Theme.surface;
@@ -496,7 +500,7 @@ export component DataGrid inherits Rectangle {
                 height: GridMetrics.header-height;
                 background: Theme.surface2;
                 for col[ci] in Backend.columns: Rectangle {
-                    x: col.px;
+                    x: GridMetrics.gutter + col.px;
                     visible: col.pinned && !col.hidden;
                     width: col.width;
                     height: parent.height;
@@ -516,7 +520,11 @@ export component DataGrid inherits Rectangle {
                     }
                     hta-p := TouchArea {
                         mouse-cursor: MouseCursor.pointer;
-                        clicked => { Backend.sort-clicked(ci, false); }
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                                Backend.sort-clicked(ci, e.modifiers.shift);
+                            }
+                        }
                     }
                     rh-p := TouchArea {
                         x: parent.width - 6px;
@@ -529,12 +537,20 @@ export component DataGrid inherits Rectangle {
                         }
                     }
                 }
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: GridMetrics.gutter;
+                    height: parent.height;
+                    background: Theme.surface2;
+                    Icon { glyph: "\u{E8B7}"; font-size: 12px; color: Theme.text-faint; }
+                }
             }
             Rectangle {
                 height: GridMetrics.filter-height;
                 background: Theme.surface2;
                 for col[ci] in Backend.columns: Rectangle {
-                    x: col.px;
+                    x: GridMetrics.gutter + col.px;
                     visible: col.pinned && !col.hidden;
                     width: col.width;
                     height: parent.height;
@@ -553,15 +569,32 @@ export component DataGrid inherits Rectangle {
                         accepted => { Backend.filter-accepted(ci); }
                     }
                 }
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: GridMetrics.gutter;
+                    height: parent.height;
+                    background: Theme.surface2;
+                    IconBtn {
+                        glyph: "\u{E894}";
+                        box: 26px;
+                        x: 9px;
+                        enabled: Backend.filter-count > 0;
+                        tint: Theme.danger;
+                        clicked => { Backend.clear-filters(); }
+                    }
+                }
             }
             Rectangle {
                 vertical-stretch: 1;
-                ListView {
+                overlay-rows-lv := ListView {
+                    content-y: main-rows-lv.content-y;
+                    changed content-y => { Backend.overlay-scroll-y = self.content-y / 1px; }
                     for row[ri] in Backend.rows: Rectangle {
                         height: GridMetrics.row-height;
                         background: row.state == 1 ? Theme.inserted : row.state == 2 ? Theme.deleted : (Backend.sel-row == ri ? Theme.selection.with-alpha(0.35) : (mod(ri, 2) == 1 ? Theme.surface2 : Theme.surface));
                         for col[ci] in Backend.columns: GridCellView {
-                            x: col.px;
+                            x: GridMetrics.gutter + col.px;
                             visible: col.pinned && !col.hidden;
                             width: col.width;
                             height: parent.height;
@@ -572,8 +605,22 @@ export component DataGrid inherits Rectangle {
                             clicked => { fs.focus(); Backend.cell-clicked(ri, ci); }
                             double-clicked => { Backend.edit-select-all = true; Backend.cell-double-clicked(ri, ci); }
                         }
+                        Rectangle {
+                            x: 0px;
+                            width: GridMetrics.gutter;
+                            height: parent.height;
+                            background: parent.background;
+                            Text {
+                                text: row.state == 1 ? "+" : row.state == 2 ? "\u{00D7}" : row.label;
+                                font-size: 10px;
+                                color: row.state == 1 ? Theme.success : row.state == 2 ? Theme.danger : Theme.text-faint;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                width: parent.width;
+                            }
+                        }
                         if Backend.edit-row == ri && Backend.edit-col >= 0 && Backend.columns[Backend.edit-col].pinned: Rectangle {
-                            x: Backend.columns[Backend.edit-col].px;
+                            x: GridMetrics.gutter + Backend.columns[Backend.edit-col].px;
                             width: max(Backend.columns[Backend.edit-col].width, 160px);
                             height: parent.height;
                             background: Theme.surface;
@@ -589,13 +636,24 @@ export component DataGrid inherits Rectangle {
                                 edited => { Backend.edit-text = self.text; }
                                 accepted => { Backend.commit-edit(self.text, 1); fs.focus(); }
                                 key-pressed(e) => {
-                                    if (e.text == Key.Escape) { Backend.cancel-edit(); fs.focus(); return accept; }
+                                    if (e.text == Key.Escape) {
+                                        Backend.cancel-edit();
+                                        fs.focus();
+                                        return accept;
+                                    }
+                                    if (e.text == Key.Tab) {
+                                        Backend.commit-edit(self.text, 2);
+                                        fs.focus();
+                                        return accept;
+                                    }
                                     return reject;
                                 }
                                 init => {
                                     self.focus();
                                     if (Backend.edit-select-all) {
                                         self.select-all();
+                                    } else {
+                                        self.set-selection-offsets(self.text.character-count, self.text.character-count);
                                     }
                                 }
                             }

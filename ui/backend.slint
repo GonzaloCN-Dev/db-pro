@@ -74,6 +74,9 @@ export global Backend {
     callback ac-move(int);
     callback ac-pick(int);
     callback ac-close();
+    in-out property <float> grid-scroll-y: 0;
+    in-out property <float> overlay-scroll-y: 0;
+    in-out property <float> overlay-x-px: 44;
     in property <bool> vf-open: false;
     in property <string> vf-title: "";
     in-out property <string> vf-search: "";

@@ -143,6 +143,8 @@ const Entry kTable[] = {
     { "diag.copied", "Diagnostic report copied to clipboard.", "Informe de diagnóstico copiado al portapapeles." },
     { "err.hint.connection", "Connection failed or was lost. Check host, port, network and TLS settings, then reconnect.", "La conexión falló o se perdió. Comprueba servidor, puerto, red y TLS, y vuelve a conectar." },
     { "err.hint.timeout", "The operation exceeded the query time limit. You can raise or disable it in Settings.", "La operación superó el tiempo límite de consulta. Puedes subirlo o quitarlo en Ajustes." },
+    { "err.hint.conn-timeout", "The connection timed out. You can retry it or adjust the connect timeout in the profile settings.", "La conexión agotó el tiempo límite. Puedes reintentarla o ajustar el timeout de conexión en el perfil." },
+    { "err.act.retry-connect", "Retry connection", "Reintentar conexión" },
     { "err.hint.conflict", "The row changed on the server since it was loaded. Reload data to see the current values (unsaved changes are protected).", "La fila cambió en el servidor desde que se cargó. Recarga para ver los valores actuales (tus cambios sin guardar están protegidos)." },
     { "err.hint.query", "The database could not run the operation. Review the query or filters.", "La base de datos no pudo ejecutar la operación. Revisa la consulta o los filtros." },
     { "err.hint.validation", "Some values or settings are not valid for this column or operation.", "Algunos valores o ajustes no son válidos para esta columna u operación." },
