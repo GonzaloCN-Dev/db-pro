@@ -29,13 +29,18 @@ bool ChangeSet::is_edited(size_t r, size_t c) const
 
 const Value &ChangeSet::current(const Rows &loaded, size_t r, size_t c) const
 {
-    if (r >= loaded.size()) return s_.inserts[r - loaded.size()][c];
+    static const Value kMissing = Value::missing();
+    if (r >= loaded.size()) {
+        size_t ir = r - loaded.size();
+        if (ir >= s_.inserts.size() || c >= s_.inserts[ir].size()) return kMissing;
+        return s_.inserts[ir][c];
+    }
     auto it = s_.edits.find(r);
     if (it != s_.edits.end()) {
         auto cit = it->second.find(c);
         if (cit != it->second.end()) return cit->second;
     }
-    return loaded[r][c];
+    return c < loaded[r].size() ? loaded[r][c] : kMissing;
 }
 
 void ChangeSet::push_undo()

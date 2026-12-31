@@ -21,6 +21,9 @@ public:
              std::function<bool(const std::string &)> probe = {});
     void start();
 
+    // Optional fault injector for stability self-tests (set by Controller when DBPRO_SELFTEST is active).
+    std::function<void(const std::string &)> fault_hook;
+
 private:
     void step();
     bool run_line(const std::string &line);

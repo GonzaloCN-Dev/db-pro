@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <mutex>
 #include <sstream>
+#include <thread>
 
 #include <windows.h>
 #include <process.h>
@@ -34,8 +35,10 @@ struct Marker {
 };
 constexpr uint32_t kMarkerMagic = 0x44425031; // 'DBP1'
 Marker *g_marker = nullptr;
-HANDLE g_log = INVALID_HANDLE_VALUE;
-std::atomic_flag g_written = ATOMIC_FLAG_INIT;
+// Atomic handle for lock-free SEH-safe readers; old handles are never closed on reopen so a writer
+// between load and WriteFile can never hit a closed (and possibly recycled) handle.
+std::atomic<HANDLE> g_log { INVALID_HANDLE_VALUE };
+std::mutex g_open_mutex; // normal mutex: only taken by install_crash_handler, never in SEH paths
 
 const char *phase_name(Phase phase)
 {
@@ -70,24 +73,53 @@ std::string safe_module(const std::string &input)
 
 void write_record(const std::string &record) noexcept
 {
-    if (g_log == INVALID_HANDLE_VALUE) return;
+    HANDLE h = g_log.load(std::memory_order_acquire);
+    if (h == INVALID_HANDLE_VALUE) return;
     SYSTEMTIME st {};
     GetLocalTime(&st);
     char prefix[64] {};
     int n = std::snprintf(prefix, sizeof prefix, "%04u-%02u-%02uT%02u:%02u:%02u ",
                           st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    // One single WriteFile on a FILE_APPEND_DATA handle so concurrent lines never interleave mid-line.
+    std::string line;
+    if (n > 0) line.append(prefix, (size_t)n);
+    line.append(record);
+    line.push_back('\n');
     DWORD written = 0;
-    if (n > 0) WriteFile(g_log, prefix, (DWORD)n, &written, nullptr);
-    WriteFile(g_log, record.data(), (DWORD)record.size(), &written, nullptr);
-    static constexpr char nl = '\n';
-    WriteFile(g_log, &nl, 1, &written, nullptr);
-    FlushFileBuffers(g_log);
+    WriteFile(h, line.data(), (DWORD)line.size(), &written, nullptr);
+    FlushFileBuffers(h);
 }
+
+// Reentrancy guard is thread-local: two threads logging distinct events must both be recorded.
+thread_local bool t_in_log = false;
 
 void append_record(const std::string &record) noexcept
 {
-    if (g_written.test_and_set()) return;
+    if (t_in_log) return;
+    t_in_log = true;
     write_record(record);
+    t_in_log = false;
+}
+
+std::string safe_tag(const std::string &input)
+{
+    std::string s = input;
+    for (const char *prefix : { "class ", "struct " }) {
+        size_t plen = std::strlen(prefix);
+        if (s.rfind(prefix, 0) == 0) { s.erase(0, plen); break; }
+    }
+    std::string out;
+    for (unsigned char c : s) {
+        if (out.size() == 64) break;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+            out.push_back((char)c);
+        } else if (c == ' ' || c == ':' || c == '\t') {
+            continue; // namespace separators / "class " spacing
+        } else {
+            break; // paths, '=', quotes, control chars end the tag so payloads cannot follow
+        }
+    }
+    return out.empty() ? "unknown" : out;
 }
 
 std::string module_for_address(void *address)
@@ -147,11 +179,20 @@ std::string format_exception_record(uint32_t code, uintptr_t address, const std:
 
 void install_crash_handler()
 {
+    std::lock_guard<std::mutex> open_lock(g_open_mutex);
     std::error_code ec;
     std::filesystem::path dir = std::filesystem::path(platform::widen(platform::data_dir())) / L"logs";
     std::filesystem::create_directories(dir, ec);
     if (!ec) {
-        g_log = CreateFileW((dir / L"crashes.log").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        std::filesystem::path log_path = dir / L"crashes.log";
+        // Rotate an oversized previous log so it never grows without bound and old evidence stays readable.
+        // FILE_SHARE_DELETE on the handle below lets MoveFileExW succeed even if another instance has it open.
+        std::error_code sec;
+        if (std::filesystem::file_size(log_path, ec) > 512 * 1024) {
+            MoveFileExW(log_path.c_str(), (dir / L"crashes.prev.log").c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+        HANDLE h = CreateFileW(log_path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) g_log.store(h, std::memory_order_release);
     }
     SetUnhandledExceptionFilter(unhandled_exception);
     std::set_terminate(terminate_handler);
@@ -202,7 +243,26 @@ PreviousSession begin_session(const std::string &dir, const std::string &version
 
 void end_session_clean() noexcept
 {
-    if (g_marker) g_marker->clean = 1;
+    if (g_marker) {
+        g_marker->clean = 1;
+        FlushViewOfFile(g_marker, 0);
+    }
+    record_event("session-exit-clean");
+}
+
+std::string format_caught_exception_record(const std::string &site, const std::string &type_name, Phase phase)
+{
+    return std::string("caught-ui-exception site=") + safe_tag(site) + " type=" + safe_tag(type_name) + " phase=" + phase_name(phase);
+}
+
+void record_caught_exception(const std::string &site, const std::string &type_name) noexcept
+{
+    append_record(format_caught_exception_record(site, type_name, current_phase()));
+}
+
+void record_event(const std::string &tag) noexcept
+{
+    append_record(std::string("event ") + safe_tag(tag));
 }
 
 } // namespace dbp::diagnostics

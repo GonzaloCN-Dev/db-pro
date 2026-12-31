@@ -47,6 +47,16 @@ function Invoke-UiScenario([string]$Name, [string]$ScriptName, [bool]$BadPath = 
     if (-not (Test-Path $result) -or (Get-Content $result -Raw).Trim() -ne "PASS") {
         throw "$Name failed; inspect screenshots and harness output at $dir"
     }
+    if ($proc.ExitCode -ne 0) { throw "$Name exited with code $($proc.ExitCode) (directory: $dir)" }
+    if ($Name -eq "stability") {
+        $logFile = Join-Path $dir "logs\crashes.log"
+        if (-not (Test-Path $logFile)) { throw "stability: crashes.log missing; expected caught-ui-exception records" }
+        $log = Get-Content $logFile -Raw
+        foreach ($needle in @("b.on_selftest_fault", "timer.selftest-fault", "site=post-task", "session-exit-clean")) {
+            if (-not $log.Contains($needle)) { throw "stability: expected '$needle' in crashes.log: $log" }
+        }
+        if ($log -match "exception code=0x") { throw "stability: unhandled crash recorded in crashes.log: $log" }
+    }
     if ($Name -eq "core") {
         $env:DBPRO_SELFTEST = Join-Path $PSScriptRoot "settings-persistence.txt"
         $proc = Start-Process -FilePath $Exe -PassThru
@@ -70,3 +80,4 @@ Invoke-UiScenario "sql-tabs" "sql-tabs.txt"
 Invoke-UiScenario "columns" "columns.txt"
 Invoke-UiScenario "clipboard" "clipboard.txt"
 Invoke-UiScenario "saved-filters" "savedfilters.txt"
+Invoke-UiScenario "stability" "stability.txt"

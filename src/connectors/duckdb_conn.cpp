@@ -518,6 +518,7 @@ public:
         Page p;
         p.generated = inline_params(Dialect::DuckDb, b.sql, b.params);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [con = con_] { duckdb_interrupt(con); });
         if (c && c->cancelled()) throw DbError(ErrKind::Cancelled, "operation cancelled");
         Result res;
@@ -539,6 +540,7 @@ public:
     {
         Built b = build_count(Dialect::DuckDb, m, f);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [con = con_] { duckdb_interrupt(con); });
         throw_if_cancelled(c);
         Result res;
@@ -556,6 +558,7 @@ public:
         Built b = build_distinct(Dialect::DuckDb, m, r);
         const ColumnInfo *ci = m.column(r.column);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [con = con_] { duckdb_interrupt(con); });
         throw_if_cancelled(c);
         Result res;
@@ -575,6 +578,7 @@ public:
         r.offset = 0;
         Built b = build_select(Dialect::DuckDb, m, r, false);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [con = con_] { duckdb_interrupt(con); });
         throw_if_cancelled(c);
         Result res;
@@ -624,6 +628,7 @@ public:
         if (!m.edit.editable) throw DbError(ErrKind::Validation, m.edit.blocked_reason);
         auto stmts = build_changes(Dialect::DuckDb, m, changes);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         bool own_tx = !in_tx_;
         if (own_tx) exec_raw("BEGIN TRANSACTION");
         ApplyReport rep;
@@ -668,6 +673,7 @@ public:
     {
         auto t0 = Clock::now();
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [con = con_] { duckdb_interrupt(con); });
         throw_if_cancelled(c);
         QueryOutput out;
@@ -710,6 +716,7 @@ public:
     void begin() override
     {
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         if (in_tx_) throw DbError(ErrKind::Query, "a transaction is already open");
         exec_raw("BEGIN TRANSACTION");
         in_tx_ = true;
@@ -717,12 +724,14 @@ public:
     void commit() override
     {
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         exec_raw("COMMIT");
         in_tx_ = false;
     }
     void rollback() override
     {
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         exec_raw("ROLLBACK");
         in_tx_ = false;
     }
@@ -788,6 +797,7 @@ private:
     std::vector<std::vector<Value>> query(const std::string &sql, const std::vector<Value> &params)
     {
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         Result res;
         run(sql, params, res);
         std::vector<std::vector<Value>> rows;
@@ -796,6 +806,12 @@ private:
             return true;
         }, nullptr);
         return rows;
+    }
+
+    // Called with m_ held (except in close()): a closed connector never passes a null handle to DuckDB C API.
+    void require_open() const
+    {
+        if (!con_) throw DbError(ErrKind::Connection, "DuckDB connection is closed");
     }
 
     duckdb_database db_;

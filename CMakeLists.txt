@@ -51,36 +51,47 @@ target_compile_definitions(dbpro_core PUBLIC APP_VERSION="${PROJECT_VERSION}")
 # Each driver carries its own client libraries. They are found at runtime in <exe>\drivers or %APPDATA%\DbPro\drivers
 # and downloaded on demand, so the base app stays small and only ships SQLite.
 set(DBPRO_DRIVER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/drivers")
-
-find_package(unofficial-libmariadb CONFIG REQUIRED)
-add_library(dbpro_driver_mysql SHARED src/drivers/mysql_driver.cpp src/connectors/mysql_conn.cpp)
-target_link_libraries(dbpro_driver_mysql PRIVATE dbpro_core unofficial::libmariadb)
-
-set(DBPRO_LIBDIR "${DBPRO_PREFIX}/lib")
-add_library(dbpro_driver_postgres SHARED src/drivers/postgres_driver.cpp src/connectors/postgres_conn.cpp)
-target_include_directories(dbpro_driver_postgres PRIVATE "${DBPRO_PREFIX}/include")
-target_link_libraries(dbpro_driver_postgres PRIVATE dbpro_core "${DBPRO_LIBDIR}/pq.lib" "${DBPRO_LIBDIR}/pgcommon.lib" "${DBPRO_LIBDIR}/pgport.lib"
-    "${DBPRO_LIBDIR}/libssl.lib" "${DBPRO_LIBDIR}/libcrypto.lib" "${DBPRO_LIBDIR}/libzs.lib" "${DBPRO_LIBDIR}/lz4.lib" ws2_32 secur32 crypt32 shell32 advapi32)
+# ON by default (release builds). OFF skips building the CMake targets for client-library driver DLLs so
+# developers can iterate on core, SQLite and the UI quickly. Installing packages with vcpkg is still governed
+# by vcpkg.json (manifest mode installs all manifest dependencies).
+# SQL Server's driver DLL only links Windows' ODBC manager (odbc32), so it is always built.
+option(DBPRO_BUILD_EXTRA_DRIVERS "Build MySQL, PostgreSQL, MongoDB and DuckDB driver DLLs" ON)
 
 # SQL Server talks ODBC: only the Windows ODBC manager is linked; Microsoft's "ODBC Driver 18" is installed separately by the user.
 add_library(dbpro_driver_mssql SHARED src/drivers/mssql_driver.cpp src/connectors/mssql_conn.cpp)
 target_link_libraries(dbpro_driver_mssql PRIVATE dbpro_core odbc32)
+set(DBPRO_ALL_DRIVER_TARGETS dbpro_driver_mssql)
 
-find_package(mongocxx CONFIG REQUIRED)
-add_library(dbpro_driver_mongodb SHARED src/drivers/mongodb_driver.cpp src/connectors/mongodb_conn.cpp)
-target_link_libraries(dbpro_driver_mongodb PRIVATE dbpro_core mongo::mongocxx_static ws2_32)
+if(DBPRO_BUILD_EXTRA_DRIVERS)
+    find_package(unofficial-libmariadb CONFIG REQUIRED)
+    add_library(dbpro_driver_mysql SHARED src/drivers/mysql_driver.cpp src/connectors/mysql_conn.cpp)
+    target_link_libraries(dbpro_driver_mysql PRIVATE dbpro_core unofficial::libmariadb)
 
-# DuckDB is linked statically from vcpkg (the CMake package name is "DuckDB").
-find_package(DuckDB CONFIG REQUIRED)
-add_library(dbpro_driver_duckdb SHARED src/drivers/duckdb_driver.cpp src/connectors/duckdb_conn.cpp)
-target_link_libraries(dbpro_driver_duckdb PRIVATE dbpro_core $<IF:$<TARGET_EXISTS:duckdb>,duckdb,duckdb_static>)
+    set(DBPRO_LIBDIR "${DBPRO_PREFIX}/lib")
+    add_library(dbpro_driver_postgres SHARED src/drivers/postgres_driver.cpp src/connectors/postgres_conn.cpp)
+    target_include_directories(dbpro_driver_postgres PRIVATE "${DBPRO_PREFIX}/include")
+    target_link_libraries(dbpro_driver_postgres PRIVATE dbpro_core "${DBPRO_LIBDIR}/pq.lib" "${DBPRO_LIBDIR}/pgcommon.lib" "${DBPRO_LIBDIR}/pgport.lib"
+        "${DBPRO_LIBDIR}/libssl.lib" "${DBPRO_LIBDIR}/libcrypto.lib" "${DBPRO_LIBDIR}/libzs.lib" "${DBPRO_LIBDIR}/lz4.lib" ws2_32 secur32 crypt32 shell32 advapi32)
 
-add_custom_target(dbpro_drivers DEPENDS dbpro_driver_mysql dbpro_driver_postgres dbpro_driver_mssql dbpro_driver_mongodb dbpro_driver_duckdb)
-foreach(drv dbpro_driver_mysql dbpro_driver_postgres dbpro_driver_mssql dbpro_driver_mongodb dbpro_driver_duckdb)
+    find_package(mongocxx CONFIG REQUIRED)
+    add_library(dbpro_driver_mongodb SHARED src/drivers/mongodb_driver.cpp src/connectors/mongodb_conn.cpp)
+    target_link_libraries(dbpro_driver_mongodb PRIVATE dbpro_core mongo::mongocxx_static ws2_32)
+
+    # DuckDB is linked statically from vcpkg (the CMake package name is "DuckDB").
+    find_package(DuckDB CONFIG REQUIRED)
+    add_library(dbpro_driver_duckdb SHARED src/drivers/duckdb_driver.cpp src/connectors/duckdb_conn.cpp)
+    target_link_libraries(dbpro_driver_duckdb PRIVATE dbpro_core $<IF:$<TARGET_EXISTS:duckdb>,duckdb,duckdb_static>)
+
+    list(APPEND DBPRO_ALL_DRIVER_TARGETS dbpro_driver_mysql dbpro_driver_postgres dbpro_driver_mongodb dbpro_driver_duckdb)
+endif()
+
+add_custom_target(dbpro_drivers DEPENDS ${DBPRO_ALL_DRIVER_TARGETS})
+foreach(drv ${DBPRO_ALL_DRIVER_TARGETS})
     set_target_properties(${drv} PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${DBPRO_DRIVER_OUTPUT_DIR}")
 endforeach()
+
 enable_testing()
-add_executable(dbpro_tests tests/test_main.cpp tests/test_sqlgen.cpp tests/test_sqlite.cpp tests/test_changes.cpp tests/test_export_store.cpp tests/test_sqlsafety.cpp tests/test_drivers.cpp tests/test_engines.cpp tests/test_updater.cpp tests/test_diagnostics.cpp tests/test_activity_view.cpp tests/test_query_history.cpp tests/test_column_layouts.cpp tests/test_copyformat.cpp tests/test_paste.cpp tests/test_saved_filters.cpp)
+add_executable(dbpro_tests tests/test_main.cpp tests/test_sqlgen.cpp tests/test_sqlite.cpp tests/test_changes.cpp tests/test_export_store.cpp tests/test_sqlsafety.cpp tests/test_drivers.cpp tests/test_engines.cpp tests/test_updater.cpp tests/test_diagnostics.cpp tests/test_activity_view.cpp tests/test_query_history.cpp tests/test_column_layouts.cpp tests/test_copyformat.cpp tests/test_paste.cpp tests/test_saved_filters.cpp tests/test_stability.cpp)
 target_link_libraries(dbpro_tests PRIVATE dbpro_core)
 target_compile_definitions(dbpro_tests PRIVATE DBPRO_TEST_DRIVERS_DIR="${DBPRO_DRIVER_OUTPUT_DIR}")
 add_dependencies(dbpro_tests dbpro_drivers)
@@ -94,6 +105,7 @@ add_executable(dbpro_itest_mongo tools/itest_mongo.cpp)
 target_link_libraries(dbpro_itest_mongo PRIVATE dbpro_core)
 add_dependencies(dbpro_itest_mongo dbpro_drivers)
 
+
 add_executable(dbpro_sqlq tools/sqlq.cpp)
 target_link_libraries(dbpro_sqlq PRIVATE unofficial::sqlite3::sqlite3)
 
@@ -106,19 +118,24 @@ endif()
 # ---------------------------------------------------------------- application (Slint)
 option(DBPRO_BUILD_APP "Build the Slint application" ON)
 if(DBPRO_BUILD_APP)
-    include(FetchContent)
-    FetchContent_Declare(
-        Slint
-        GIT_REPOSITORY https://github.com/slint-ui/slint.git
-        GIT_TAG v1.19.0
-        GIT_SHALLOW ON
-        SOURCE_SUBDIR api/cpp
-    )
-    set(SLINT_FEATURE_BACKEND_WINIT ON CACHE BOOL "" FORCE)
-    set(SLINT_FEATURE_RENDERER_SKIA OFF CACHE BOOL "" FORCE)
-    set(SLINT_FEATURE_RENDERER_FEMTOVG ON CACHE BOOL "" FORCE)
-    set(SLINT_FEATURE_RENDERER_SOFTWARE ON CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(Slint)
+    # Use a preinstalled/prebuilt Slint SDK when one is on CMAKE_PREFIX_PATH (or Slint_DIR);
+    # otherwise build Slint from source exactly as before (avoids needing Rust/cargo with the SDK).
+    find_package(Slint 1.19 CONFIG QUIET)
+    if(NOT Slint_FOUND)
+        include(FetchContent)
+        FetchContent_Declare(
+            Slint
+            GIT_REPOSITORY https://github.com/slint-ui/slint.git
+            GIT_TAG v1.19.0
+            GIT_SHALLOW ON
+            SOURCE_SUBDIR api/cpp
+        )
+        set(SLINT_FEATURE_BACKEND_WINIT ON CACHE BOOL "" FORCE)
+        set(SLINT_FEATURE_RENDERER_SKIA OFF CACHE BOOL "" FORCE)
+        set(SLINT_FEATURE_RENDERER_FEMTOVG ON CACHE BOOL "" FORCE)
+        set(SLINT_FEATURE_RENDERER_SOFTWARE ON CACHE BOOL "" FORCE)
+        FetchContent_MakeAvailable(Slint)
+    endif()
 
     configure_file(resources/app.rc.in ${CMAKE_CURRENT_BINARY_DIR}/app.rc @ONLY)
 

@@ -47,13 +47,7 @@ public:
     void cancel()
     {
         flag_ = true;
-        std::function<void()> h;
-        {
-            std::lock_guard<std::mutex> g(m_);
-            h = hook_;
-        }
-        if (h)
-            h();
+        trigger_hook();
     }
     // Deadline reached: same effect as cancel(), but callers can tell the difference.
     void expire()
@@ -65,26 +59,58 @@ public:
     bool timed_out() const { return timed_out_; }
     void set_hook(std::function<void()> h)
     {
-        bool fire;
         {
-            std::lock_guard<std::mutex> g(m_);
-            hook_ = h;
-            fire = flag_;
+            std::unique_lock<std::mutex> g(m_);
+            // Serialize with a concurrent clear_hook(): never leave hook_ armed after clear_hook() returns,
+            // and never have set_hook() return with its hook dropped while clearing.
+            cv_.wait(g, [&] { return !clearing_; });
+            hook_ = std::move(h);
         }
-        if (fire && h)
-            h();
+        if (flag_) trigger_hook();
     }
     void clear_hook()
     {
-        std::lock_guard<std::mutex> g(m_);
+        std::unique_lock<std::mutex> g(m_);
+        clearing_ = true;
         hook_ = nullptr;
+        // HookGuard frees raw handles right after clear_hook(): never return while a hook is still running,
+        // and never let a trigger start a new hook once clearing has begun.
+        cv_.wait(g, [&] { return !running_; });
+        clearing_ = false;
+        g.unlock();
+        cv_.notify_all();
     }
 
 private:
+    // Used by cancel()/set_hook(): NEVER blocks behind an already running hook (that hook is already cancelling
+    // the same operation, e.g. a multi-second network KILL on a Deadline thread, and the UI must never wait on it).
+    void trigger_hook()
+    {
+        std::function<void()> h;
+        {
+            std::lock_guard<std::mutex> g(m_);
+            if (running_ || clearing_ || !hook_) return;
+            h = hook_;
+            running_ = true;
+        }
+        try {
+            h();
+        } catch (...) {
+        }
+        {
+            std::lock_guard<std::mutex> g(m_);
+            running_ = false;
+        }
+        cv_.notify_all();
+    }
+
     std::atomic<bool> flag_ { false };
     std::atomic<bool> timed_out_ { false };
     std::mutex m_;
+    std::condition_variable cv_;
     std::function<void()> hook_;
+    bool running_ = false;
+    bool clearing_ = false;
 };
 using CancelPtr = std::shared_ptr<CancelToken>;
 
@@ -101,13 +127,15 @@ public:
     {
         if (!token || seconds <= 0) return;
         st_ = std::make_shared<State>();
-        std::thread([st = st_, token, seconds] {
+        st_->token = token;
+        th_ = std::thread([st = st_, seconds] {
             std::unique_lock<std::mutex> lk(st->m);
             if (!st->cv.wait_for(lk, std::chrono::seconds(seconds), [&] { return st->done; })) {
+                auto t = st->token;
                 lk.unlock();
-                token->expire();
+                if (t) t->expire();
             }
-        }).detach();
+        });
     }
     ~Deadline()
     {
@@ -115,8 +143,11 @@ public:
         {
             std::lock_guard<std::mutex> g(st_->m);
             st_->done = true;
+            st_->token.reset();
         }
         st_->cv.notify_all();
+        // Join so no detached thread outlives this scope holding the CancelToken alive.
+        if (th_.joinable()) th_.join();
     }
     Deadline(const Deadline &) = delete;
     Deadline &operator=(const Deadline &) = delete;
@@ -125,9 +156,11 @@ private:
     struct State {
         std::mutex m;
         std::condition_variable cv;
+        CancelPtr token;
         bool done = false;
     };
     std::shared_ptr<State> st_;
+    std::thread th_;
 };
 
 struct HookGuard {

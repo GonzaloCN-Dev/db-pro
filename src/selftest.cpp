@@ -1,5 +1,7 @@
 #include "selftest.h"
 
+#include "ui_guard.h"
+
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -120,7 +122,7 @@ SelfTest::SelfTest(slint::Window &window, std::string script_path, std::string o
 
 void SelfTest::start()
 {
-    timer_.start(slint::TimerMode::Repeated, std::chrono::milliseconds(50), [this] { step(); });
+    timer_.start(slint::TimerMode::Repeated, std::chrono::milliseconds(50), slint_safe("timer.selftest", [this] { step(); }));
 }
 
 void SelfTest::step()
@@ -233,6 +235,12 @@ bool SelfTest::run_line(const std::string &line)
         auto img = win_.take_snapshot();
         if (img) write_png(out_dir_ + "\\" + name + ".png", *img);
         else std::fprintf(stderr, "selftest: snapshot unavailable\n");
+    } else if (cmd == "fault") {
+        std::string kind;
+        in >> kind;
+        if (!fault_hook) { failures_.push_back("fault command without fault_hook"); return false; }
+        fault_hook(kind);
+        wait_ms_ = 80;
     } else if (cmd == "quit") {
         finish();
         slint::quit_event_loop();

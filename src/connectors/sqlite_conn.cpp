@@ -137,6 +137,7 @@ public:
     std::vector<ObjectInfo> list_tables(const std::string &, const std::string &) override
     {
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         Stmt s(db_, "SELECT name, type FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY type, name COLLATE NOCASE");
         std::vector<ObjectInfo> out;
         while (s.step()) {
@@ -151,6 +152,7 @@ public:
     TableMeta table_meta(const TableRef &t) override
     {
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         TableMeta m;
         m.table = t;
         m.table.database = "main";
@@ -257,6 +259,7 @@ public:
         Page p;
         p.generated = inline_params(Dialect::Sqlite, b.sql, b.params);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [db = db_] { sqlite3_interrupt(db); });
         throw_if_cancelled(c);
         Stmt s(db_, b.sql);
@@ -281,6 +284,7 @@ public:
     {
         Built b = build_count(Dialect::Sqlite, m, f);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [db = db_] { sqlite3_interrupt(db); });
         throw_if_cancelled(c);
         Stmt s(db_, b.sql);
@@ -294,6 +298,7 @@ public:
         Built b = build_distinct(Dialect::Sqlite, m, r);
         const ColumnInfo *ci = m.column(r.column);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [db = db_] { sqlite3_interrupt(db); });
         throw_if_cancelled(c);
         Stmt s(db_, b.sql);
@@ -311,6 +316,7 @@ public:
         r.offset = 0;
         Built b = build_select(Dialect::Sqlite, m, r, false);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [db = db_] { sqlite3_interrupt(db); });
         throw_if_cancelled(c);
         Stmt s(db_, b.sql);
@@ -337,7 +343,7 @@ public:
     Activity activity() override
     {
         std::lock_guard<std::mutex> g(m_);
-        if (!db_) throw DbError(ErrKind::Connection, "SQLite connection is closed");
+        require_open();
         Activity a;
         int current = 0, highwater = 0;
         auto gauge = [&](int op, const char *key, const char *label) {
@@ -365,6 +371,7 @@ public:
         if (!m.edit.editable) throw DbError(ErrKind::Validation, m.edit.blocked_reason);
         auto stmts = build_changes(Dialect::Sqlite, m, changes);
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         bool own_tx = !in_tx_;
         if (own_tx) exec_raw("BEGIN IMMEDIATE");
         ApplyReport rep;
@@ -408,6 +415,7 @@ public:
     {
         auto t0 = Clock::now();
         std::lock_guard<std::mutex> g(m_);
+        require_open();
         HookGuard hg(c, [db = db_] { sqlite3_interrupt(db); });
         throw_if_cancelled(c);
         QueryOutput out;
@@ -478,9 +486,15 @@ public:
     bool in_transaction() const override { return in_tx_; }
 
 private:
+    void require_open() const
+    {
+        if (!db_) throw DbError(ErrKind::Connection, "SQLite connection is closed");
+    }
+
     void exec_raw(const char *sql)
     {
         char *err = nullptr;
+        require_open();
         if (sqlite3_exec(db_, sql, nullptr, nullptr, &err) != SQLITE_OK) {
             std::string e = err ? err : "error";
             sqlite3_free(err);

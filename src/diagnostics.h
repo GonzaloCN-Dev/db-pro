@@ -44,4 +44,13 @@ void end_session_clean() noexcept;
 // and the last operation phase under the app's local data directory.
 void install_crash_handler();
 
+// Privacy-safe record for an exception stopped by the UI guard (never include e.what(), SQL or hosts).
+std::string format_caught_exception_record(const std::string &site, const std::string &type_name, Phase phase);
+
+// Appends one caught-ui-exception line to crashes.log. Safe from any thread; never throws.
+void record_caught_exception(const std::string &site, const std::string &type_name) noexcept;
+
+// Appends one short lifecycle/breadcrumb line (tag sanitised, no user data) to crashes.log.
+void record_event(const std::string &tag) noexcept;
+
 } // namespace dbp::diagnostics

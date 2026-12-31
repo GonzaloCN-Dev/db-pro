@@ -8,7 +8,6 @@
     { "name": "libpq", "features": ["openssl"] },
     "libmariadb",
     "mongo-cxx-driver",
-    "duckdb",
-    "hiredis"
+    "duckdb"
   ]
 }

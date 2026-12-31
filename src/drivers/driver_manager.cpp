@@ -103,8 +103,17 @@ void record_hash(const std::string &file, const std::string &hex)
         j = json::object();
     }
     j["files"][file] = hex;
-    std::ofstream o(installed_index(), std::ios::trunc);
-    o << j.dump(2);
+    // Atomic replace: a crash mid-write must never truncate installed.json and lock out an installed driver.
+    fs::path tmp = installed_index();
+    tmp += L".tmp";
+    {
+        std::ofstream o(tmp, std::ios::trunc);
+        if (!o) return;
+        o << j.dump(2);
+        o.flush();
+        if (!o) { o.close(); std::error_code ec; fs::remove(tmp, ec); return; }
+    }
+    MoveFileExW(tmp.c_str(), installed_index().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
 
 // Returns true and fills `out` when the DLL loads and passes the ABI and version checks.

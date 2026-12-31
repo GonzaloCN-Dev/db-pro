@@ -356,7 +356,7 @@ export component HistoryDialog inherits Modal {
                             overflow: elide;
                         }
                         Text {
-                            text: h.when + (h.runs > 1 ? "  Â·  Ã—" + h.runs : "");
+                            text: h.when + (h.runs > 1 ? "  ·  ×" + h.runs : "");
                             font-size: 11px;
                             color: Theme.text-faint;
                         }
@@ -556,7 +556,7 @@ export component SettingsDialog inherits Modal {
         spacing: 4px;
         FieldLabel { text: Backend.t("settings.language"); }
         Segmented {
-            model: ["EspaÃ±ol", "English"];
+            model: ["Español", "English"];
             current-index: Backend.lang-index;
             selected(i) => { Backend.settings-lang(i); }
         }

@@ -280,4 +280,7 @@ export global Backend {
     in-out property <bool> detail-open: false;
     in property <string> detail-title: "";
     in property <string> detail-body: "";
+
+    // Invoked only by the UI self-test harness to verify exception containment at the Slint boundary.
+    callback selftest-fault();
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## Sin publicar
+- Corrección del cierre de golpe sin diálogo tras conectar: las excepciones C++ que salían de callbacks de Slint (`on_*`), temporizadores o `post()` cruzaban al código Rust de Slint y terminaban el proceso al instante (reproducido con salida `0xE06D7363`, sin diálogo). Todos esos límites pasan ahora por un escudo `slint_safe` que registra solo la etiqueta del punto y el tipo de excepción, nunca el mensaje del servidor, SQL ni credenciales.
+- Se impide publicar tareas en el bucle de eventos de Slint después de que se haya cerrado (`post` protegido con bandera atómica), y las excepciones no previstas de hilos de trabajo ya no se descartan en silencio.
+- Carrera de cancelación resuelta en `CancelToken`: `clear_hook` espera a que termine cualquier hook en curso y los hooks no se ejecutan concurrentemente. `Deadline` une su hilo en el destructor en lugar de dejar hilos separados reteniendo el token. Esto elimina riesgos de uso tras liberación sobre handles de SQLite y DuckDB.
+- SQLite y DuckDB lanzan ahora `ErrKind::Connection` («conexión cerrada») en lugar de ejecutar SQL con handle nulo si se usan tras `close()`. `ChangeSet::current` y el monitor protegen índices fuera de rango.
+- Cierre de conexiones fuera del hilo de interfaz (`close_async`) también en resultados de conexión/reconexión obsoletos; red de seguridad en `main()` que no marca como limpia una sesión que escapó del bucle de eventos.
+- Diagnóstico local: `crashes.log` ya no suprime todos los registros posteriores al primero, escribe cada línea completa en una sola operación atómica, rota a `crashes.prev.log` por encima de 512 KiB y anota salida limpia al cerrar.
+- Textos corruptos (mojibake) corregidos en interfaz: `Español`, puntos suspensivos (`…`), raya (`—`) y separadores (`·`, `×`).
+- Instancia única más robusta: una segunda apertura espera brevemente a que exista la ventana de la primera y la trae al primer plano; el mutex se cierra siempre. Escritura atómica de `installed.json` de drivers.
+- Compilación: se puede usar un SDK precompilado de Slint 1.19.x sin compilar Rust; opción `DBPRO_BUILD_EXTRA_DRIVERS` (por defecto activada); el driver de SQL Server (solo ODBC de Windows) se compila siempre; eliminada dependencia `hiredis` no usada de `vcpkg.json`.
+- Revisión de concurrencia adicional: `cancel()` ya no espera detrás de un hook de cancelación lento (p. ej. red caída en hilo `Deadline`) ni ejecuta el hook dos veces desde la interfaz; `set_hook` se serializa con `clear_hook`; `post()` usa mutex para cerrar la ventana TOCTOU con la salida del bucle; `run()` siempre ejecuta `shutdown()` aunque `ui_->run()` lanzara una excepción; el handle de log es atómico y no se cierra en reinstalaciones para que los manejadores SEH nunca escriban en un handle cerrado (`FILE_SHARE_DELETE` permite rotar el log entre instancias).
+- 128 pruebas unitarias (incluye carreras de cancelación, plazos, escudo de excepciones y SQLite tras cerrar) y nuevo autotest visual `stability` que inyecta fallos en el bucle real de Slint.
+
 ## 0.2.8
 - Diagnóstico de cierres ampliado: además de excepciones y terminate, ahora se registran abort(), parámetros inválidos, llamadas virtuales puras y desbordamiento de pila (se reserva espacio para poder escribir).
 - Marca de sesión: si la sesión anterior no terminó limpiamente (fallo rápido, panic de Rust, proceso matado), el siguiente arranque lo anota en logs\crashes.log con la versión y la fase en que iba. Solo versión y fase; sin SQL ni credenciales.

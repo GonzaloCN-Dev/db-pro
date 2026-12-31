@@ -31,7 +31,8 @@ Rules:
 - Change sets are applied atomically.
 - Paging is deterministic (PK appended to ORDER BY), fetches `limit+1` to know `has_more`; no automatic `COUNT(*)`. Totals are exact-on-request, estimated (shown as ≈) or unknown.
 - Export streams through `stream_rows` in bounded batches; never loads the full result in memory.
-- The Slint UI thread must never block: queries, network, disk, import/export run on worker threads and post results via `slint::invoke_from_event_loop`. Stale responses are discarded with a request generation counter.
+- The Slint UI thread must never block: queries, network, disk, import/export run on worker threads and post results via `slint::invoke_from_event_loop`. Stale responses are discarded with a request generation counter. Never close a connector directly on the UI thread (`close_async`).
+- Never let a C++ exception escape a Slint callback (`on_*`), `Timer` or `post()` into Rust: wrap them with `slint_safe` (`src/ui_guard.h`). Never call `slint::invoke_from_event_loop` after `ui_->run()` returns (`loop_on_`). Hooks installed via `HookGuard` must not reenter `CancelToken` on the same thread.
 - Passwords: Windows Credential Manager (`CredWrite`/`CredRead`), never in SQLite/JSON/logs. Exported profiles omit passwords.
 - TLS validation is ON by default; `TrustServerCertificate` must be an explicit opt-in.
 - No telemetry, no ads, no AI/analytics endpoints. Updater (later) is opt-in and verifies integrity.

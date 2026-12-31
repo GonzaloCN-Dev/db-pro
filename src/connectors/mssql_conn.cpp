@@ -770,7 +770,7 @@ public:
             "(SELECT ISNULL(SUM(cntr_value), 0) FROM sys.dm_os_performance_counters WHERE counter_name LIKE 'Number of Deadlocks/sec%' AND instance_name = '_Total'), "
             "(SELECT ISNULL(MAX(cntr_value), 0) FROM sys.dm_os_performance_counters WHERE counter_name LIKE 'Page life expectancy%' AND object_name LIKE '%Buffer Manager%')",
             {}, 9);
-        auto n = [&](size_t i) { return counters.empty() ? 0.0 : std::strtod(str(counters[0][i]).c_str(), nullptr); };
+        auto n = [&](size_t i) { return (counters.empty() || i >= counters[0].size()) ? 0.0 : std::strtod(str(counters[0][i]).c_str(), nullptr); };
         a.metrics = { { "sessions", "Sessions", n(0), false, "" },
                       { "active", "Running", n(1), false, "" },
                       { "blocked", "Blocked", n(2), false, "" },

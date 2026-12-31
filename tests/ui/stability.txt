@@ -1,0 +1,14 @@
+# Exercises every Slint FFI boundary with exceptions and posts after the event loop exits.
+# Must not kill the process silently; must exit cleanly and log each caught-ui-exception.
+size 1360 800
+wait 400
+click 100 146
+wait-for connected 8000
+assert connected
+fault timer
+fault callback
+fault post
+wait 500
+assert connected
+fault exit-post
+quit

@@ -57,3 +57,17 @@ The owner asked for ~230 engines (SQL, NoSQL, key-value, graph, embedded, analyt
 - Portable distribution uses a launcher setting `DBPRO_DATA_DIR` to a writable sibling `data` directory. Passwords remain exclusively in the current Windows user's Credential Manager and are not portable.
 - Authenticode signing is opt-in and requires a user-provided, currently valid trusted code-signing certificate and private key. A release without one remains unsigned and must state that fact.
 - The Inno Setup package requests a conservative disk reserve in addition to its automatically calculated selected-file size; the build also emits an estimate for the release.
+
+## D-011 — Slint exception boundary and event-loop lifetime
+- Slint 1.19 C++ callbacks (`Callback::set_handler`), `Timer` callbacks and `invoke_from_event_loop` trampolines run C++ functors from Rust without a `try/catch`. A C++ exception escaping one terminates the process immediately (observed exit code `0xE06D7363`, no dialog). All `Backend` callbacks, `Timer` callbacks and `post()` bodies must therefore be wrapped with `slint_safe` (`src/ui_guard.h`).
+- `slint_safe` and worker guards record only a static site tag, `typeid(e).name()` and phase via `diagnostics::record_caught_exception`. `e.what()`, SQL, hosts and credentials are never written to `crashes.log` (extends D-009's privacy rule).
+- `Controller::post` must not call `slint::invoke_from_event_loop` after `ui_->run()` has returned (`loop_on_` atomic flag, also checked inside the posted lambda). Shutdown continues to wait for active workers before destroying `Controller` (D-009).
+- `main()` catches any last-resort exception escaping `run_app()` and leaves the session marker unclean instead of marking a broken exit clean.
+
+## D-012 — CancelToken hook lifetime, Deadline thread and driver build options
+- `CancelToken::clear_hook()` blocks until any in-flight hook invocation finishes and prevents new ones from starting while clearing; `set_hook()` also waits for any in-flight `clear_hook()` so hook installation and clearing linearize. By contrast `cancel()` never blocks waiting for an in-flight slow network cancel hook and never runs a second copy of a hook already running (UI thread must never block on network). Connectors rely on `HookGuard` scope to release raw handles (`sqlite3*`, `duckdb_connection`) safely; hooks must never reenter `cancel()`/`clear_hook()` on the same thread.
+- `Deadline` joins its worker timer thread in its destructor (clears `done` and token under lock, notifies, then joins) rather than detaching a thread that keeps `CancelToken` alive after scope exit.
+- Reason for `CMakeLists.txt` / `vcpkg.json` changes:
+  - `hiredis` removed from `vcpkg.json`: zero references in `src/`, `tools/`, `scripts/` or `installer/`; it only added unused native build weight. Stack stays vcpkg `x64-windows-static-md`.
+  - `DBPRO_BUILD_EXTRA_DRIVERS` (default ON) lets developers build core + SQLite + UI without client libraries for MySQL/PostgreSQL/MongoDB/DuckDB. SQL Server driver DLL is always built because it only links Windows `odbc32` (release packaging uses per-driver `#ifexist` and is unaffected).
+  - CMake uses a preinstalled/prebuilt Slint SDK via `find_package(Slint 1.19 CONFIG QUIET)` when `Slint_DIR`/`CMAKE_PREFIX_PATH` points to one, and falls back to the pinned `v1.19.0` FetchContent build unchanged otherwise.

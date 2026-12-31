@@ -37,6 +37,7 @@
 #include "query_history.h"
 #include "store.h"
 #include "updater.h"
+#include "ui_guard.h"
 
 using namespace dbp;
 using i18n::tr;
@@ -66,7 +67,7 @@ std::string cell_text(const std::string &s, size_t max = 160)
         if (c == '\r') continue;
         out += (c == '\n' || c == '\t') ? ' ' : c;
     }
-    if (n < s.size()) out += "Ã¢â‚¬Â¦";
+    if (n < s.size()) out += "…";
     return out;
 }
 
@@ -259,15 +260,53 @@ public:
         if (const char *script = std::getenv("DBPRO_SELFTEST")) {
             const char *out = std::getenv("DBPRO_SELFTEST_OUT");
             selftest = std::make_unique<SelfTest>(ui_->window(), script, out ? out : ".", [this](const std::string &c) { return selftest_probe(c); });
+            selftest->fault_hook = [this](const std::string &kind) { inject_fault(kind); };
             selftest->start();
         }
         startup_update_check();
-        ui_->run();
+        loop_on_->store(true, std::memory_order_release);
+        try {
+            ui_->run();
+        } catch (...) {
+            // Never skip teardown: workers capture raw `this` and must finish before ~Controller().
+            {
+                std::lock_guard<std::mutex> lk(post_mtx_);
+                loop_on_->store(false, std::memory_order_release);
+            }
+            shutdown();
+            throw;
+        }
+        // Stop posting new events under the same lock used by post(): Slint's slint_post_event unwraps a dead loop.
+        {
+            std::lock_guard<std::mutex> lk(post_mtx_);
+            loop_on_->store(false, std::memory_order_release);
+        }
         shutdown();
         return 0;
     }
 
 private:
+    // Self-test only: throws from each Slint boundary (timer, Callback, posted event, post-after-loop-exit).
+    void inject_fault(const std::string &kind)
+    {
+        if (kind == "timer") {
+            fault_timer_.start(slint::TimerMode::SingleShot, std::chrono::milliseconds(30),
+                               slint_safe("timer.selftest-fault", [this] { throw DbError(ErrKind::Other, "injected timer fault"); }));
+        } else if (kind == "callback") {
+            B().invoke_selftest_fault();
+        } else if (kind == "post") {
+            spawn([this] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                post([] { throw DbError(ErrKind::Other, "injected post fault"); });
+            });
+        } else if (kind == "exit-post") {
+            spawn([this] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                post([] { throw DbError(ErrKind::Other, "post-after-loop-exit must never run"); });
+            });
+        }
+    }
+
     bool selftest_probe(const std::string &condition) const
     {
         auto number_after = [&](const char *prefix, int &value) {
@@ -336,9 +375,13 @@ private:
 
     template <class F> void post(F f)
     {
-        slint::invoke_from_event_loop([alive = alive_, f = std::move(f)]() mutable {
-            if (alive->load(std::memory_order_acquire)) f();
-        });
+        // Serialise check + enqueue with loop teardown (loop_on_ = false): eliminates the TOCTOU window
+        // between checking loop_on_ and slint_post_event(). Enqueueing never blocks on UI callbacks.
+        std::lock_guard<std::mutex> lk(post_mtx_);
+        if (!loop_on_->load(std::memory_order_acquire)) return;
+        slint::invoke_from_event_loop(slint_safe("post-task", [alive = alive_, loop_on = loop_on_, f = std::move(f)]() mutable {
+            if (alive->load(std::memory_order_acquire) && loop_on->load(std::memory_order_acquire)) f();
+        }));
     }
     template <class F> void spawn(F f)
     {
@@ -346,7 +389,11 @@ private:
         std::thread([this, f = std::move(f)]() mutable {
             try {
                 f();
+            } catch (const std::exception &e) {
+                // Previously swallowed silently (UI stayed stuck on loading/connecting). Log only static metadata.
+                diagnostics::record_caught_exception("worker-task", typeid(e).name());
             } catch (...) {
+                diagnostics::record_caught_exception("worker-task", "non-std");
             }
             --workers_;
         }).detach();
@@ -355,7 +402,10 @@ private:
     void shutdown()
     {
         store_.settings.page_size = page_size_;
-        store_.save();
+        try { store_.save(); } catch (...) {}
+        filter_timer_.stop();
+        fault_timer_.stop();
+        reconnect_timer_.stop();
         if (fetch_cancel_) fetch_cancel_->cancel();
         if (sql_cancel_) sql_cancel_->cancel();
         if (exp_cancel_) exp_cancel_->cancel();
@@ -397,30 +447,30 @@ private:
     void wire()
     {
         auto &b = ui_->global<Backend>();
-        b.on_tr([](slint::SharedString key, int) { return S(tr(U(key))); });
+        b.on_tr(slint_safe("b.on_tr", [](slint::SharedString key, int) { return S(tr(U(key))); }));
 
-        b.on_toggle_theme([this] { set_dark(!store_.settings.dark); });
-        b.on_toggle_language([this] { set_language(store_.settings.lang == "es" ? "en" : "es"); });
-        b.on_open_settings([this] { open_settings(); });
-        b.on_settings_theme([this](int i) { set_dark(i == 0); });
-        b.on_settings_lang([this](int i) { set_language(i == 0 ? "es" : "en"); });
-        b.on_settings_auto_update([this](bool on) {
+        b.on_toggle_theme(slint_safe("b.on_toggle_theme", [this] { set_dark(!store_.settings.dark); }));
+        b.on_toggle_language(slint_safe("b.on_toggle_language", [this] { set_language(store_.settings.lang == "es" ? "en" : "es"); }));
+        b.on_open_settings(slint_safe("b.on_open_settings", [this] { open_settings(); }));
+        b.on_settings_theme(slint_safe("b.on_settings_theme", [this](int i) { set_dark(i == 0); }));
+        b.on_settings_lang(slint_safe("b.on_settings_lang", [this](int i) { set_language(i == 0 ? "es" : "en"); }));
+        b.on_settings_auto_update(slint_safe("b.on_settings_auto_update", [this](bool on) {
             store_.settings.auto_update = on;
             B().set_auto_update(on);
             store_.save();
-        });
-        b.on_settings_monitor_interval([this](int i) {
+        }));
+        b.on_settings_monitor_interval(slint_safe("b.on_settings_monitor_interval", [this](int i) {
             store_.settings.monitor_interval = kMonitorIntervals[std::clamp(i, 0, 4)];
             B().set_monitor_interval_index(monitor_interval_index());
             store_.save();
             if (monitor_active()) start_monitor();
-        });
-        b.on_settings_query_timeout([this](int i) {
+        }));
+        b.on_settings_query_timeout(slint_safe("b.on_settings_query_timeout", [this](int i) {
             store_.settings.query_timeout = kQueryTimeouts[std::clamp(i, 0, 4)];
             B().set_query_timeout_index(query_timeout_index());
             store_.save();
-        });
-        b.on_settings_page_size([this](int i) {
+        }));
+        b.on_settings_page_size(slint_safe("b.on_settings_page_size", [this](int i) {
             const int size = kPageSizes[std::clamp(i, 0, 4)];
             guard([this, size] {
                 page_size_ = size;
@@ -434,97 +484,97 @@ private:
                     load_page(false);
                 }
             });
-        });
-        b.on_check_updates([this] { check_updates(false); });
-        b.on_start_update([this] { start_update(); });
-        b.on_open_data_dir([this] { platform::open_folder(platform::data_dir()); });
-        b.on_open_drivers_dir([this] { platform::open_folder(drivers::user_drivers_dir()); });
-        b.on_open_logs_dir([this] { platform::open_folder(platform::data_dir() + "\\logs"); });
+        }));
+        b.on_check_updates(slint_safe("b.on_check_updates", [this] { check_updates(false); }));
+        b.on_start_update(slint_safe("b.on_start_update", [this] { start_update(); }));
+        b.on_open_data_dir(slint_safe("b.on_open_data_dir", [this] { platform::open_folder(platform::data_dir()); }));
+        b.on_open_drivers_dir(slint_safe("b.on_open_drivers_dir", [this] { platform::open_folder(drivers::user_drivers_dir()); }));
+        b.on_open_logs_dir(slint_safe("b.on_open_logs_dir", [this] { platform::open_folder(platform::data_dir() + "\\logs"); }));
 
         // tabs and monitor
-        b.on_tab_clicked([this](int i) { switch_tab(i); });
-        b.on_tab_close([this](int i) { close_tab(i); });
-        b.on_sql_tab_clicked([this](int i) { switch_sql_tab(i); });
-        b.on_sql_tab_close([this](int i) { close_sql_tab(i); });
-        b.on_sql_tab_new([this] { new_sql_tab(); });
-        b.on_view_changed([this](int v) { view_changed(v); });
-        b.on_mon_select([this](int i) { monitor_select(i); });
-        b.on_mon_search_changed([this](slint::SharedString s) {
+        b.on_tab_clicked(slint_safe("b.on_tab_clicked", [this](int i) { switch_tab(i); }));
+        b.on_tab_close(slint_safe("b.on_tab_close", [this](int i) { close_tab(i); }));
+        b.on_sql_tab_clicked(slint_safe("b.on_sql_tab_clicked", [this](int i) { switch_sql_tab(i); }));
+        b.on_sql_tab_close(slint_safe("b.on_sql_tab_close", [this](int i) { close_sql_tab(i); }));
+        b.on_sql_tab_new(slint_safe("b.on_sql_tab_new", [this] { new_sql_tab(); }));
+        b.on_view_changed(slint_safe("b.on_view_changed", [this](int v) { view_changed(v); }));
+        b.on_mon_select(slint_safe("b.on_mon_select", [this](int i) { monitor_select(i); }));
+        b.on_mon_search_changed(slint_safe("b.on_mon_search_changed", [this](slint::SharedString s) {
             mon_search_ = U(s);
             render_activity();
-        });
-        b.on_mon_toggle_blocked([this] {
+        }));
+        b.on_mon_toggle_blocked(slint_safe("b.on_mon_toggle_blocked", [this] {
             mon_blocked_only_ = !mon_blocked_only_;
             B().set_mon_blocked_only(mon_blocked_only_);
             render_activity();
-        });
-        b.on_mon_sort([this](int i) {
+        }));
+        b.on_mon_sort(slint_safe("b.on_mon_sort", [this](int i) {
             if (i == mon_sort_col_) mon_sort_ascending_ = !mon_sort_ascending_;
             else { mon_sort_col_ = i; mon_sort_ascending_ = true; }
             render_activity();
-        });
-        b.on_mon_kill([this] { monitor_kill(); });
-        b.on_mon_toggle_pause([this] {
+        }));
+        b.on_mon_kill(slint_safe("b.on_mon_kill", [this] { monitor_kill(); }));
+        b.on_mon_toggle_pause(slint_safe("b.on_mon_toggle_pause", [this] {
             mon_paused_ = !mon_paused_;
             B().set_mon_paused(mon_paused_);
             if (!mon_paused_) poll_monitor(true);
-        });
-        b.on_mon_refresh([this] { poll_monitor(true); });
-        b.on_about([this] {
+        }));
+        b.on_mon_refresh(slint_safe("b.on_mon_refresh", [this] { poll_monitor(true); }));
+        b.on_about(slint_safe("b.on_about", [this] {
             B().set_about_version(S(brand::kVersion));
             B().set_about_copyright(S(brand::kCopyright));
             B().set_about_repository(S(brand::kRepositoryUrl));
             B().set_about_open(true);
-        });
-        b.on_open_repository([] { platform::open_url(brand::kRepositoryUrl); });
+        }));
+        b.on_open_repository(slint_safe("b.on_open_repository", [] { platform::open_url(brand::kRepositoryUrl); }));
 
         // explorer
-        b.on_tree_filter_changed([this] { rebuild_tree(); });
-        b.on_tree_clicked([this](int i) { tree_click(i); });
-        b.on_tree_toggled([](int) {});
-        b.on_tree_activated([](int) {});
-        b.on_tree_edit([this](int i) { open_connection_editor(i); });
-        b.on_tree_disconnect([this](int) { guard_all([this] { disconnect(); }); });
-        b.on_tree_delete([this](int i) { delete_profile(i); });
-        b.on_refresh_tree([this] { refresh_tree(); });
-        b.on_new_connection([this] { open_connection_editor(-1); });
+        b.on_tree_filter_changed(slint_safe("b.on_tree_filter_changed", [this] { rebuild_tree(); }));
+        b.on_tree_clicked(slint_safe("b.on_tree_clicked", [this](int i) { tree_click(i); }));
+        b.on_tree_toggled(slint_safe("b.on_tree_toggled", [](int) {}));
+        b.on_tree_activated(slint_safe("b.on_tree_activated", [](int) {}));
+        b.on_tree_edit(slint_safe("b.on_tree_edit", [this](int i) { open_connection_editor(i); }));
+        b.on_tree_disconnect(slint_safe("b.on_tree_disconnect", [this](int) { guard_all([this] { disconnect(); }); }));
+        b.on_tree_delete(slint_safe("b.on_tree_delete", [this](int i) { delete_profile(i); }));
+        b.on_refresh_tree(slint_safe("b.on_refresh_tree", [this] { refresh_tree(); }));
+        b.on_new_connection(slint_safe("b.on_new_connection", [this] { open_connection_editor(-1); }));
 
         // grid
-        b.on_sort_clicked([this](int c, bool shift) { guard([this, c, shift] { sort_by(c, shift); }); });
-        b.on_filter_edited([this](int c, slint::SharedString t) { filter_edited(c, U(t)); });
-        b.on_filter_accepted([this](int) { apply_filters(true); });
-        b.on_prepare_op_menu([this](int c) { prepare_op_menu(c); });
-        b.on_op_picked([this](int c, int i) { op_picked(c, i); });
-        b.on_clear_filters([this] { clear_filters(); });
-        b.on_cell_clicked([this](int r, int c) { cell_clicked(r, c); });
-        b.on_cell_double_clicked([this](int r, int c) { begin_edit(r, c, ""); });
-        b.on_begin_edit([this](int r, int c, slint::SharedString t) {
+        b.on_sort_clicked(slint_safe("b.on_sort_clicked", [this](int c, bool shift) { guard([this, c, shift] { sort_by(c, shift); }); }));
+        b.on_filter_edited(slint_safe("b.on_filter_edited", [this](int c, slint::SharedString t) { filter_edited(c, U(t)); }));
+        b.on_filter_accepted(slint_safe("b.on_filter_accepted", [this](int) { apply_filters(true); }));
+        b.on_prepare_op_menu(slint_safe("b.on_prepare_op_menu", [this](int c) { prepare_op_menu(c); }));
+        b.on_op_picked(slint_safe("b.on_op_picked", [this](int c, int i) { op_picked(c, i); }));
+        b.on_clear_filters(slint_safe("b.on_clear_filters", [this] { clear_filters(); }));
+        b.on_cell_clicked(slint_safe("b.on_cell_clicked", [this](int r, int c) { cell_clicked(r, c); }));
+        b.on_cell_double_clicked(slint_safe("b.on_cell_double_clicked", [this](int r, int c) { begin_edit(r, c, ""); }));
+        b.on_begin_edit(slint_safe("b.on_begin_edit", [this](int r, int c, slint::SharedString t) {
             std::string text = U(t);
             if (!text.empty() && !starts_with_printable(text)) return; // Shift, F-keys, ...
             begin_edit(r, c, text);
-        });
-        b.on_commit_edit([this](slint::SharedString t, int mv) { commit_edit(U(t), mv); });
-        b.on_cancel_edit([this] { B().set_edit_row(-1); B().set_edit_col(-1); });
-        b.on_move_selection([this](int dr, int dc) { move_selection(dr, dc); });
-        b.on_set_null([this] { set_null(); });
-        b.on_save([this] { start_save(nullptr); });
-        b.on_discard([this] { discard_changes(); set_status(tr("status.discarded")); });
-        b.on_undo([this] { if (changes_.undo()) { refresh_rows(); update_pending(); } });
-        b.on_redo([this] { if (changes_.redo()) { refresh_rows(); update_pending(); } });
-        b.on_add_row([this] { add_row(false); });
-        b.on_duplicate_row([this] { add_row(true); });
-        b.on_delete_rows([this] { delete_row(); });
-        b.on_revert_cell([this] { revert_cell(); });
-        b.on_copy_cell([this] { copy_cell(); });
-        b.on_copy_row([this] { copy_row(); });
-        b.on_first_page([this] { guard([this] { req_.offset = 0; load_page(false); }); });
-        b.on_prev_page([this] { guard([this] { req_.offset = req_.offset > req_.limit ? req_.offset - req_.limit : 0; load_page(false); }); });
-        b.on_next_page([this] { guard([this] { req_.offset += req_.limit; load_page(false); }); });
-        b.on_reload([this] { guard([this] { load_page(true); }); });
-        b.on_count_total([this] { count_total(); });
-        b.on_export_data([this] { open_export(false); });
-        b.on_column_resized([this](int c, float w) { resize_column(widths_, c, w, false); });
-        b.on_page_size_picked([this](int i) {
+        }));
+        b.on_commit_edit(slint_safe("b.on_commit_edit", [this](slint::SharedString t, int mv) { commit_edit(U(t), mv); }));
+        b.on_cancel_edit(slint_safe("b.on_cancel_edit", [this] { B().set_edit_row(-1); B().set_edit_col(-1); }));
+        b.on_move_selection(slint_safe("b.on_move_selection", [this](int dr, int dc) { move_selection(dr, dc); }));
+        b.on_set_null(slint_safe("b.on_set_null", [this] { set_null(); }));
+        b.on_save(slint_safe("b.on_save", [this] { start_save(nullptr); }));
+        b.on_discard(slint_safe("b.on_discard", [this] { discard_changes(); set_status(tr("status.discarded")); }));
+        b.on_undo(slint_safe("b.on_undo", [this] { if (changes_.undo()) { refresh_rows(); update_pending(); } }));
+        b.on_redo(slint_safe("b.on_redo", [this] { if (changes_.redo()) { refresh_rows(); update_pending(); } }));
+        b.on_add_row(slint_safe("b.on_add_row", [this] { add_row(false); }));
+        b.on_duplicate_row(slint_safe("b.on_duplicate_row", [this] { add_row(true); }));
+        b.on_delete_rows(slint_safe("b.on_delete_rows", [this] { delete_row(); }));
+        b.on_revert_cell(slint_safe("b.on_revert_cell", [this] { revert_cell(); }));
+        b.on_copy_cell(slint_safe("b.on_copy_cell", [this] { copy_cell(); }));
+        b.on_copy_row(slint_safe("b.on_copy_row", [this] { copy_row(); }));
+        b.on_first_page(slint_safe("b.on_first_page", [this] { guard([this] { req_.offset = 0; load_page(false); }); }));
+        b.on_prev_page(slint_safe("b.on_prev_page", [this] { guard([this] { req_.offset = req_.offset > req_.limit ? req_.offset - req_.limit : 0; load_page(false); }); }));
+        b.on_next_page(slint_safe("b.on_next_page", [this] { guard([this] { req_.offset += req_.limit; load_page(false); }); }));
+        b.on_reload(slint_safe("b.on_reload", [this] { guard([this] { load_page(true); }); }));
+        b.on_count_total(slint_safe("b.on_count_total", [this] { count_total(); }));
+        b.on_export_data(slint_safe("b.on_export_data", [this] { open_export(false); }));
+        b.on_column_resized(slint_safe("b.on_column_resized", [this](int c, float w) { resize_column(widths_, c, w, false); }));
+        b.on_page_size_picked(slint_safe("b.on_page_size_picked", [this](int i) {
             guard([this, i] {
                 page_size_ = kPageSizes[std::clamp(i, 0, 4)];
                 req_.limit = (uint32_t)page_size_;
@@ -532,14 +582,14 @@ private:
                 if (table_open_) load_page(false);
             });
             B().set_page_size_index(page_size_index());
-        });
-        b.on_toggle_query([this] { B().set_show_query(!B().get_show_query()); });
-        b.on_open_detail([this] { open_detail(); });
+        }));
+        b.on_toggle_query(slint_safe("b.on_toggle_query", [this] { B().set_show_query(!B().get_show_query()); }));
+        b.on_open_detail(slint_safe("b.on_open_detail", [this] { open_detail(); }));
 
         // SQL editor
-        b.on_run_sql([this](slint::SharedString t) { run_sql(U(t)); });
-        b.on_selection_begin([this] { saved_clipboard_ = platform::clipboard_get(); });
-        b.on_run_sql_selected([this](slint::SharedString full) {
+        b.on_run_sql(slint_safe("b.on_run_sql", [this](slint::SharedString t) { run_sql(U(t)); }));
+        b.on_selection_begin(slint_safe("b.on_selection_begin", [this] { saved_clipboard_ = platform::clipboard_get(); }));
+        b.on_run_sql_selected(slint_safe("b.on_run_sql_selected", [this](slint::SharedString full) {
             // Slint does not expose the selection offsets, so the editor copies it and we read it back.
             std::optional<std::string> sel = platform::clipboard_get();
             if (saved_clipboard_) platform::clipboard_set(*saved_clipboard_);
@@ -547,37 +597,38 @@ private:
             bool blank = true;
             if (sel) for (char ch : *sel) if (!std::isspace((unsigned char)ch)) blank = false;
             run_sql(blank ? U(full) : *sel);
-        });
-        b.on_cancel_sql([this] { if (sql_cancel_) sql_cancel_->cancel(); });
-        b.on_sql_column_resized([this](int c, float w) { resize_column(sql_widths_, c, w, true); });
+        }));
+        b.on_cancel_sql(slint_safe("b.on_cancel_sql", [this] { if (sql_cancel_) sql_cancel_->cancel(); }));
+        b.on_sql_column_resized(slint_safe("b.on_sql_column_resized", [this](int c, float w) { resize_column(sql_widths_, c, w, true); }));
         wire_history(b);
         wire_columns(b);
         wire_clipboard(b);
         wire_saved_filters(b);
-        b.on_open_sql_file([this] { open_sql_file(); });
-        b.on_save_sql_file([this](slint::SharedString t) { save_sql_file(U(t)); });
-        b.on_export_sql_result([this] { open_export(true); });
-        b.on_copy_sql_result([this] { copy_sql_result(); });
+        b.on_open_sql_file(slint_safe("b.on_open_sql_file", [this] { open_sql_file(); }));
+        b.on_save_sql_file(slint_safe("b.on_save_sql_file", [this](slint::SharedString t) { save_sql_file(U(t)); }));
+        b.on_export_sql_result(slint_safe("b.on_export_sql_result", [this] { open_export(true); }));
+        b.on_copy_sql_result(slint_safe("b.on_copy_sql_result", [this] { copy_sql_result(); }));
 
         // dialogs
-        b.on_dlg_result([this](int r) {
+        b.on_dlg_result(slint_safe("b.on_dlg_result", [this](int r) {
             B().set_dlg_confirm_open(false);
             auto cb = std::move(dlg_cb_);
             dlg_cb_ = nullptr;
             if (cb) cb(r);
-        });
-        b.on_cd_engine_picked([this](int i) { engine_picked(i); });
-        b.on_cd_driver_install([this] { install_driver(); });
-        b.on_cd_browse([this] {
+        }));
+        b.on_cd_engine_picked(slint_safe("b.on_cd_engine_picked", [this](int i) { engine_picked(i); }));
+        b.on_cd_driver_install(slint_safe("b.on_cd_driver_install", [this] { install_driver(); }));
+        b.on_cd_browse(slint_safe("b.on_cd_browse", [this] {
             const bool duck = std::string(kEngines[std::clamp(B().get_cd_engine(), 0, kEngineCount - 1)].id) == "duckdb";
             auto p = platform::open_dialog(tr("conn.file"), { duck ? platform::Filter{ "DuckDB", "*.duckdb;*.db;*.ddb" } : platform::Filter{ "SQLite", "*.db;*.sqlite;*.sqlite3;*.db3" }, { "*.*", "*.*" } });
             if (p) B().set_cd_path(S(*p));
-        });
-        b.on_cd_test([this] { test_connection(); });
-        b.on_cd_save([this](bool connect) { save_connection(connect); });
-        b.on_cd_cancel([this] { B().set_conn_dlg_open(false); });
-        b.on_exp_start([this] { start_export(); });
-        b.on_exp_cancel([this] { if (exp_cancel_) exp_cancel_->cancel(); });
+        }));
+        b.on_cd_test(slint_safe("b.on_cd_test", [this] { test_connection(); }));
+        b.on_cd_save(slint_safe("b.on_cd_save", [this](bool connect) { save_connection(connect); }));
+        b.on_cd_cancel(slint_safe("b.on_cd_cancel", [this] { B().set_conn_dlg_open(false); }));
+        b.on_exp_start(slint_safe("b.on_exp_start", [this] { start_export(); }));
+        b.on_exp_cancel(slint_safe("b.on_exp_cancel", [this] { if (exp_cancel_) exp_cancel_->cancel(); }));
+        b.on_selftest_fault(slint_safe("b.on_selftest_fault", [this] { throw DbError(ErrKind::Other, "injected callback fault"); }));
     }
 
     // ------------------------------------------------------------------ connection manager
@@ -829,7 +880,7 @@ private:
                 std::string info = c->server_info();
                 auto kids = list_children(*c, 0, "", "");
                 post([this, p, c, info, cg, kids = std::move(kids)]() mutable {
-                    if (cg != conn_gen_) { c->close(); return; }
+                    if (cg != conn_gen_) { close_async(c); return; }
                     connecting_ = false;
                     connecting_id_.clear();
                     conn_ = c;
@@ -847,7 +898,7 @@ private:
                     B().set_server_info(S(info));
                     reset_monitor_ui();
                     if (B().get_view() == 2) start_monitor();
-                    set_status(trf("status.connected", { p.name }) + " Ã¢â‚¬â€ " + info);
+                    set_status(trf("status.connected", { p.name }) + " — " + info);
                     set_busy();
                     rebuild_tree();
                 });
@@ -881,7 +932,7 @@ private:
     {
         int wait = reconnect_delay_seconds(reconnect_attempt_);
         set_status(trf("status.reconnecting", { profile_.name, std::to_string(reconnect_attempt_ + 1), std::to_string(kReconnectAttempts), std::to_string(wait) }));
-        reconnect_timer_.start(slint::TimerMode::SingleShot, std::chrono::seconds(wait), [this] { try_reconnect(); });
+        reconnect_timer_.start(slint::TimerMode::SingleShot, std::chrono::seconds(wait), slint_safe("timer.reconnect", [this] { try_reconnect(); }));
     }
 
     void try_reconnect()
@@ -895,14 +946,14 @@ private:
                 std::shared_ptr<Connector> c = make_connector(p, pwd);
                 std::string info = c->server_info();
                 post([this, c, info, cg] {
-                    if (cg != conn_gen_ || !reconnecting_) { c->close(); return; }
+                    if (cg != conn_gen_ || !reconnecting_) { close_async(c); return; }
                     auto old = conn_;
                     conn_ = c;
                     caps_ = c->caps();
                     reconnecting_ = false;
-                    spawn([old] { try { old->close(); } catch (...) {} });
+                    close_async(old);
                     B().set_server_info(S(info));
-                    set_status(trf("status.reconnected", { profile_.name }) + (changes_.empty() ? "" : " Ã¢â‚¬â€ " + tr("status.reconnected-pending")));
+                    set_status(trf("status.reconnected", { profile_.name }) + (changes_.empty() ? "" : " — " + tr("status.reconnected-pending")));
                     if (changes_.empty() && table_open_) load_page(true);
                 });
             } catch (const std::exception &) {
@@ -918,6 +969,13 @@ private:
                 });
             }
         });
+    }
+
+    // Closes a connector off the UI thread (network teardown must never block Slint).
+    void close_async(std::shared_ptr<Connector> c)
+    {
+        if (!c) return;
+        spawn([c] { try { c->close(); } catch (...) {} });
     }
 
     void disconnect()
@@ -937,7 +995,7 @@ private:
         changes_.clear();
         rows_.clear();
         root_ = Node();
-        spawn([c] { c->close(); });
+        close_async(c);
         stop_monitor();
         clear_tabs();
         B().set_connected(false);
@@ -1738,9 +1796,9 @@ private:
 
     void wire_clipboard(const Backend &b)
     {
-        b.on_copyas_do([this](int scope) { copy_as(scope); });
-        b.on_paste_request([this] { paste_request(); });
-        b.on_paste_confirm([this] { paste_confirm(); });
+        b.on_copyas_do(slint_safe("b.on_copyas_do", [this](int scope) { copy_as(scope); }));
+        b.on_paste_request(slint_safe("b.on_paste_request", [this] { paste_request(); }));
+        b.on_paste_confirm(slint_safe("b.on_paste_confirm", [this] { paste_confirm(); }));
     }
     // ---- saved filters (per connection and table); only box state is stored, never SQL
     void rebuild_saved_filters()
@@ -1762,13 +1820,13 @@ private:
 
     void wire_saved_filters(const Backend &b)
     {
-        b.on_sf_open_clicked([this] {
+        b.on_sf_open_clicked(slint_safe("b.on_sf_open_clicked", [this] {
             if (!table_open_) return;
             evaluate_filters();
             rebuild_saved_filters();
             B().set_sf_open(true);
-        });
-        b.on_sf_save([this](slint::SharedString name) {
+        }));
+        b.on_sf_save(slint_safe("b.on_sf_save", [this](slint::SharedString name) {
             if (!table_open_) return;
             evaluate_filters();
             SavedFilter sf;
@@ -1784,8 +1842,8 @@ private:
             saved_filters_.save();
             rebuild_saved_filters();
             set_status(tr("sf.saved"));
-        });
-        b.on_sf_use([this](int row) {
+        }));
+        b.on_sf_use(slint_safe("b.on_sf_use", [this](int row) {
             const auto &list = saved_filters_.list(layout_key());
             if (!table_open_ || row < 0 || (size_t)row >= list.size()) return;
             if (!changes_.empty()) { set_status(tr("unsaved.title")); return; }
@@ -1811,12 +1869,12 @@ private:
             B().set_sf_open(false);
             apply_filters(true);
             set_status(skipped ? trf("sf.applied-skipped", { sf.name, std::to_string(skipped) }) : trf("sf.applied", { sf.name }));
-        });
-        b.on_sf_delete([this](int row) {
+        }));
+        b.on_sf_delete(slint_safe("b.on_sf_delete", [this](int row) {
             saved_filters_.remove(layout_key(), (size_t)row);
             saved_filters_.save();
             rebuild_saved_filters();
-        });
+        }));
     }
     // ---- column layout (hide / reorder), stored by column name per connection and table
     std::vector<std::string> column_names() const
@@ -1836,6 +1894,11 @@ private:
     void ensure_view()
     {
         if (view_.order.size() != meta_.columns.size() || view_.hidden.size() != meta_.columns.size()) apply_layout();
+        if (widths_.size() != meta_.columns.size()) {
+            size_t old = widths_.size();
+            widths_.resize(meta_.columns.size());
+            for (size_t k = old; k < meta_.columns.size(); ++k) widths_[k] = default_width(meta_.columns[k]);
+        }
     }
 
     double col_x(size_t ci)
@@ -1845,7 +1908,7 @@ private:
         for (size_t p = 0; p < view_.order.size(); ++p) {
             size_t k = view_.order[p];
             if (k == ci) break;
-            if (!view_.hidden[k]) x += widths_[k];
+            if (k < view_.hidden.size() && k < widths_.size() && !view_.hidden[k]) x += widths_[k];
         }
         return x;
     }
@@ -1876,12 +1939,12 @@ private:
 
     void wire_columns(const Backend &b)
     {
-        b.on_colcfg_open_clicked([this] {
+        b.on_colcfg_open_clicked(slint_safe("b.on_colcfg_open_clicked", [this] {
             if (!table_open_) return;
             rebuild_colcfg();
             B().set_colcfg_open(true);
-        });
-        b.on_colcfg_toggle([this](int row) {
+        }));
+        b.on_colcfg_toggle(slint_safe("b.on_colcfg_toggle", [this](int row) {
             ensure_view();
             if (row < 0 || (size_t)row >= view_.order.size()) return;
             size_t k = view_.order[(size_t)row];
@@ -1893,21 +1956,21 @@ private:
             }
             view_.hidden[k] = !view_.hidden[k];
             store_view();
-        });
-        b.on_colcfg_move([this](int row, int dir) {
+        }));
+        b.on_colcfg_move(slint_safe("b.on_colcfg_move", [this](int row, int dir) {
             ensure_view();
             int to = row + dir;
             if (row < 0 || to < 0 || (size_t)row >= view_.order.size() || (size_t)to >= view_.order.size()) return;
             std::swap(view_.order[(size_t)row], view_.order[(size_t)to]);
             store_view();
-        });
-        b.on_colcfg_reset([this] {
+        }));
+        b.on_colcfg_reset(slint_safe("b.on_colcfg_reset", [this] {
             layouts_.set(layout_key(), {});
             layouts_.save();
             apply_layout();
             refresh_columns();
             rebuild_colcfg();
-        });
+        }));
     }
     void refresh_columns()
     {
@@ -1951,7 +2014,7 @@ private:
         switch (v.kind) {
         case Value::Kind::Null: c.text = S("NULL"); c.kind = 1; break;
         case Value::Kind::Default: c.text = S("DEFAULT"); c.kind = 2; break;
-        case Value::Kind::Missing: c.text = S("Ã¢â‚¬â€"); c.kind = 3; break;
+        case Value::Kind::Missing: c.text = S("—"); c.kind = 3; break;
         case Value::Kind::Bytes: c.text = S(cell_text(v.display())); c.kind = 4; break;
         default: c.text = S(cell_text(v.display())); c.kind = 0; break;
         }
@@ -2031,7 +2094,7 @@ private:
         }
         filters_[ci].text = text;
         evaluate_filters();
-        filter_timer_.start(slint::TimerMode::SingleShot, std::chrono::milliseconds(400), [this] { apply_filters(false); });
+        filter_timer_.start(slint::TimerMode::SingleShot, std::chrono::milliseconds(400), slint_safe("timer.filter", [this] { apply_filters(false); }));
     }
 
     // Parses every filter box; returns the combined group, or nullopt when any box is invalid.
@@ -2100,7 +2163,7 @@ private:
         menu_ops_.clear();
         menu_col_ = ci;
         if (!table_open_ || ci < 0 || ci >= (int)meta_.columns.size()) { op_menu_model_->set_vector(labels); return; }
-        labels.push_back(S("Ã¢â‚¬â€  (" + tr("discard") + ")"));
+        labels.push_back(S("—  (" + tr("discard") + ")"));
         menu_ops_ = col_ops(ci);
         for (Op o : menu_ops_) labels.push_back(S(std::string(op_symbol(o)) + "   " + op_label(o)));
         op_menu_model_->set_vector(labels);
@@ -2602,7 +2665,7 @@ private:
                 if (bad_hash) { set_upd(6, "upd.hash-mismatch"); return; }
                 set_upd(5, "upd.starting");
                 if (!updater::run_installer(file)) { set_upd(6, "upd.installer-failed"); return; }
-                slint::Timer::single_shot(std::chrono::milliseconds(600), [] { slint::quit_event_loop(); });
+                slint::Timer::single_shot(std::chrono::milliseconds(600), slint_safe("timer.update-relaunch", [] { slint::quit_event_loop(); }));
             });
         });
     }
@@ -2645,7 +2708,7 @@ private:
         stop_monitor();
         B().set_mon_supported(connected_ && caps_.activity);
         if (!monitor_active()) return;
-        mon_timer_.start(slint::TimerMode::Repeated, std::chrono::seconds(store_.settings.monitor_interval), [this] { poll_monitor(false); });
+        mon_timer_.start(slint::TimerMode::Repeated, std::chrono::seconds(store_.settings.monitor_interval), slint_safe("timer.monitor", [this] { poll_monitor(false); }));
         poll_monitor(true);
     }
 
@@ -2762,7 +2825,7 @@ private:
             u.label = S(label == "mon.m." + m.key ? m.label : label);
             double r = mon_rates_.count(m.key) ? mon_rates_[m.key] : m.value;
             if (r < 0) {
-                u.value = S("Ã¢â‚¬â€");
+                u.value = S("—");
             } else if (m.unit == "B") {
                 u.value = S(human_bytes(r) + (m.counter ? "/s" : ""));
             } else {
@@ -2802,7 +2865,7 @@ private:
         std::set<std::string> blockers;
         if (a.blocked_col >= 0) {
             for (auto &row : a.rows) {
-                std::string list = row[a.blocked_col].display();
+                std::string list = a.blocked_col < (int)row.size() ? row[a.blocked_col].display() : std::string();
                 size_t s = 0;
                 while (s < list.size()) {
                     size_t e = list.find(',', s);
@@ -2846,7 +2909,7 @@ private:
         update_monitor_selection(selected_original);
 
         std::string upd = trf("mon.updated", { mon_updated_ });
-        if (mon_paused_) upd += " Ã‚Â· " + tr("mon.paused");
+        if (mon_paused_) upd += " · " + tr("mon.paused");
         B().set_mon_updated(S(upd));
         B().set_mon_summary(S(a.columns.empty()
                                   ? tr("mon.local-summary")
@@ -3180,43 +3243,43 @@ private:
 
     void wire_history(const Backend &b)
     {
-        b.on_hist_open_clicked([this] {
+        b.on_hist_open_clicked(slint_safe("b.on_hist_open_clicked", [this] {
             hist_needle_.clear();
             B().set_hist_favorites_only(false);
             rebuild_history();
             B().set_hist_open(true);
-        });
-        b.on_hist_search([this](slint::SharedString t) { hist_needle_ = U(t); rebuild_history(); });
-        b.on_hist_favorites_toggled([this](bool) { rebuild_history(); });
-        b.on_hist_use([this](int row) {
+        }));
+        b.on_hist_search(slint_safe("b.on_hist_search", [this](slint::SharedString t) { hist_needle_ = U(t); rebuild_history(); }));
+        b.on_hist_favorites_toggled(slint_safe("b.on_hist_favorites_toggled", [this](bool) { rebuild_history(); }));
+        b.on_hist_use(slint_safe("b.on_hist_use", [this](int row) {
             const HistoryEntry *e = hist_entry(row);
             if (!e) return;
             B().set_sql_text(S(e->text));
             B().set_hist_open(false);
-        });
-        b.on_hist_toggle_favorite([this](int row) {
+        }));
+        b.on_hist_toggle_favorite(slint_safe("b.on_hist_toggle_favorite", [this](int row) {
             size_t real = 0;
             const HistoryEntry *e = hist_entry(row, &real);
             if (!e) return;
             history_.set_favorite(real, !e->favorite);
             history_.save();
             rebuild_history();
-        });
-        b.on_hist_delete([this](int row) {
+        }));
+        b.on_hist_delete(slint_safe("b.on_hist_delete", [this](int row) {
             size_t real = 0;
             if (!hist_entry(row, &real)) return;
             history_.remove(real);
             history_.save();
             rebuild_history();
-        });
-        b.on_hist_clear([this] {
+        }));
+        b.on_hist_clear(slint_safe("b.on_hist_clear", [this] {
             confirm(tr("hist.clear-title"), tr("hist.clear-text"), "", tr("hist.clear"), "", true, false, [this](int r) {
                 if (r != 1) return;
                 history_.clear_plain();
                 history_.save();
                 rebuild_history();
             });
-        });
+        }));
     }
 
     void open_sql_file()
@@ -3280,6 +3343,8 @@ private:
     std::string hist_needle_, sql_last_text_;
     std::shared_ptr<slint::VectorModel<HistoryUi>> hist_model_ = std::make_shared<slint::VectorModel<HistoryUi>>();
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<std::atomic<bool>> loop_on_ = std::make_shared<std::atomic<bool>>(false);
+    std::mutex post_mtx_; // serialises post() enqueue vs loop_on_ = false on event-loop exit
     std::atomic<int> workers_ { 0 };
 
     // connection
@@ -3313,6 +3378,7 @@ private:
     std::vector<Op> menu_ops_;
     int menu_col_ = -1;
     slint::Timer filter_timer_;
+    slint::Timer fault_timer_;
 
     // tabs
     std::vector<TabState> tabs_;
