@@ -2,11 +2,18 @@
 
 ## Novedades
 
+- **Autocompletado SQL** con `Ctrl+Espacio` o botón «Autocompletar»: sugiere tablas y columnas ya cargadas, palabras clave y funciones. Inserta en el cursor real (o sobre el texto seleccionado) y restaura el portapapeles. MongoDB sugiere campos sin palabras clave SQL.
+- **Filtro por valores con casillas** en la cabecera de filtros de cada columna: obtiene valores distintos del servidor, permite buscar, marcar varios y filtrar en servidor con SQL parametrizado y tipos reales (incluye NULL).
+- **Columnas fijadas (ancladas)** desde el diálogo «Columnas»: quedan congeladas a la izquierda aunque desplaces horizontalmente. Se guardan por nombre por tabla.
 - **Tiempo límite de conexión por perfil (1–120 s)** aplicado en MySQL/MariaDB, PostgreSQL, SQL Server y MongoDB, con timeouts de socket para cancelaciones y conexiones muertas.
 - **Actualización de drivers en un clic** desde Ajustes para drivers descargados antiguos o incompatibles, sin descargar los que están al día.
 - **Informe de diagnóstico en un clic** para copiar al portapapeles un resumen sin SQL, servidores ni contraseñas.
-- **Errores con acción recomendada**: mensajes orientativos según el tipo de error con botones para reconectar, reintentar, recargar tras un conflicto o abrir los ajustes de tiempo límite.
-- **Novedades de la versión dentro de «Acerca de»** y mejoras de editor y cuadrícula documentadas en `CHANGELOG.md`.
+- **Errores con acción recomendada**: mensajes orientativos según el tipo de error con botones para reconectar, reintentar, recargar tras un conflicto (protegiendo cambios sin guardar) o abrir los ajustes de tiempo límite.
+- **Novedades de la versión dentro de «Acerca de»** integradas en el binario.
+
+## Compatibilidad
+
+- `DBPRO_DRIVER_ABI` pasa a **4**: las DLL de drivers deben ser las de 0.3.0. Los drivers antiguos se rechazan limpiamente y pueden reinstalarse desde Ajustes → «Drivers» (o vienen incluidos en el instalador).
 
 ---
 

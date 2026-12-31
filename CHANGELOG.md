@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+- Tiempo límite de conexión configurable por perfil (`connect_timeout`, 1–120 s, por defecto 10 s) en el diálogo de conexión y persistido en `connections.json`. Aplicado en MySQL/MariaDB (`MYSQL_OPT_CONNECT_TIMEOUT` + timeouts de lectura/escritura), PostgreSQL (`connect_timeout` y `tcp_user_timeout`), SQL Server (`SQL_ATTR_LOGIN_TIMEOUT`) y MongoDB (`connectTimeoutMS`/`serverSelectionTimeoutMS`).
+- Botón «Drivers» en Ajustes para descargar y actualizar de una vez todos los drivers guardados en la carpeta del usuario que estén obsoletos o sean incompatibles (no toca drivers al día ni ausentes).
+- Botón «Informe» en Ajustes que copia al portapapeles un informe de diagnóstico sin datos sensibles: versión, ABI, estado de drivers y líneas permitidas de `crashes.log` (lista blanca y filtro anti SQL/contraseñas).
+- Errores con acción recomendada (`ErrKind`): mensajes claros según el tipo de fallo con botones para reconectar, reintentar carga, recargar tras un conflicto (pasando siempre por la guarda de cambios sin guardar) o abrir ajustes de tiempo límite. Botón de acción también en la barra del editor SQL.
+- «Acerca de» incluye un botón «Novedades de esta versión» que despliega las notas de la versión instalada integradas en el binario.
+- Autocompletado SQL (`Ctrl+Espacio` o botón «Autocompletar» en el editor SQL): filtra tablas/columnas ya cargadas en la sesión más palabras clave y funciones SQL; inserta en el cursor real del editor (o reemplaza selección) usando el portapapeles de forma transitoria y restaurándolo; el prefijo inicial sale de la selección o del filtro del popup porque Slint 1.19 no expone el offset del cursor. MongoDB sugiere campos sin keywords SQL.
+- Cuadrícula: fijar/anclar columnas desde el diálogo «Columnas», con overlay fijo a la izquierda que no se desplaza horizontalmente; el diseño se guarda por nombre de columna.
+- Cuadrícula: filtro por valores con casillas mediante un botón desplegable junto a cada filtro (`distinct_values` en servidor, búsqueda con debounce, selección acumulada entre búsquedas, valores `NULL` y condiciones `IN` tipadas por chunks de ≤1000 valores sin concatenar SQL).
+- `DBPRO_DRIVER_ABI` sube a **4** (nuevo campo `connect_timeout` en `DbproConnectParams`); versión de aplicación **0.3.0**.
+
 ## 0.2.9
 - Versión subida de 0.2.8 a **0.2.9** y `DBPRO_DRIVER_ABI` de 2 a **3**: la distribución en memoria de `CancelToken` cambia y cruza la frontera entre el EXE y las DLL de drivers. Impide que un EXE 0.2.9 cargue DLL de drivers antiguas etiquetadas también como 0.2.8. Las DLL de drivers de esta versión deben usarse junto al EXE de esta versión.
 - Corrección del cierre de golpe sin diálogo tras conectar: las excepciones C++ que salían de callbacks de Slint (`on_*`), temporizadores o `post()` cruzaban al código Rust de Slint y terminaban el proceso al instante (reproducido con salida `0xE06D7363`, sin diálogo). Todos esos límites pasan ahora por un escudo `slint_safe` que registra solo la etiqueta del punto y el tipo de excepción, nunca el mensaje del servidor, SQL ni credenciales.
